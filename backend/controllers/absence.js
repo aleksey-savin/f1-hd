@@ -393,9 +393,9 @@ const notifyApprovers = async (doc) => {
   // Отключённых и служебные учётки отсекает сам permissionFilter
   const approvers = await User.find({
     isEndUser: false,
-    ...(await permissionFilter("schedule.approve")),
+    ...(await permissionFilter("schedule.approve", { includeExpiredBans: true })),
   })
-    .select("firstName lastName telegramBot notify email")
+    .select("firstName lastName telegramBot notify email company.isActive isServiceAccount banned banExpires deletedAt")
     .lean();
 
   const label = getAbsenceType(doc.type)?.label ?? doc.type;
@@ -411,7 +411,7 @@ const notifyApprovers = async (doc) => {
 
 const notifyRequester = async (doc) => {
   const requester = await User.findById(doc.requestedBy?._id || doc.requestedBy)
-    .select("firstName lastName telegramBot notify email")
+    .select("firstName lastName telegramBot notify email company.isActive isServiceAccount banned banExpires deletedAt")
     .lean();
   if (!requester) {
     return;

@@ -645,6 +645,7 @@ ticketSchema.post("save", function syncConversationBindings(doc) {
 
 // Живые обновления (см. services/pulseTopics.js). После touchActivity: пульс
 // классифицирует уже окончательный набор изменённых путей.
+ticketSchema.plugin(require("../services/notifications/sourceEvents").sourceEventPlugin, { kind: "Ticket" });
 ticketSchema.plugin(require("../services/pulsePlugin"), { model: "Ticket" });
 
 const Ticket = mongoose.model("Ticket", ticketSchema);

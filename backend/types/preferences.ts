@@ -1,3 +1,4 @@
+import type { IUserNotifyCategories } from "./user";
 import type { Types } from "mongoose";
 
 import type { IWorkSchedule } from "./_shared";
@@ -47,14 +48,7 @@ export interface IPreferences {
   checkPhoneNumber: boolean;
   deadline: number;
   notify: {
-    personal: {
-      newTicket: boolean;
-      respStateUpdate: boolean;
-      ticketStateUpdate: boolean;
-      ticketNewComment: boolean;
-      scheduledWorks: boolean;
-      conversationMessage?: boolean;
-    };
+    personal: IUserNotifyCategories;
     byEmail: {
       isActive: boolean;
       host: string;

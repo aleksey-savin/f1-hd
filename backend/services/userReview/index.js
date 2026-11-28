@@ -1412,7 +1412,6 @@ const mongoStore = {
       users: await models()
         .User.find({
           isEndUser: false,
-          banned: { $ne: true },
           deletedAt: null,
           isServiceAccount: { $ne: true },
           isCloudTelephony: { $ne: true },

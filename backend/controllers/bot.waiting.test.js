@@ -9,7 +9,7 @@ require.cache[ticketPath] = ticketModule;
 const Notification = require("@/models/notification");
 const Conversation = require("@/models/conversation");
 const Preferences = require("@/models/preferences");
-const User = require("@/models/user");
+const deliveryAccess = require("@/services/notifications/deliveryAccess");
 const controller = require("./bot");
 const since = new Date("2026-11-12T01:00:00Z");
 const id = "64f600000000000000000001";
@@ -19,7 +19,7 @@ const pull = async (t, notices) => {
   const all = [...notices];
   t.mock.method(Notification, "findOneAndUpdate", async () => notices.shift() || null);
   t.mock.method(Notification, "updateOne", async (filter, change) => Object.assign(all.find((notice) => String(notice._id) === String(filter._id)), change.$set));
-  t.mock.method(User, "exists", async () => null);
+  t.mock.method(deliveryAccess, "personalDeliveryAllowed", async () => true);
   await controller.outboxPull({ query: {} }, { status() { return this; }, json(value) { payload = value; } }, (error) => { throw error; });
   return payload.notifications;
 };

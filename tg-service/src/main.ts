@@ -6,7 +6,7 @@ import { tryApi } from "./api/client.ts";
 import type { BotConfig } from "./api/types.ts";
 import { createBot } from "./bot/index.ts";
 import { config } from "./config.ts";
-import { markBackendOk, markTelegramOk, startHealthServer } from "./health.ts";
+import { startHealthServer } from "./health.ts";
 import { logger, setLogLevel } from "./logger.ts";
 import { closeDatabase, openDatabase } from "./store/db.ts";
 import { pruneDeliveries } from "./store/deliveries.ts";
@@ -43,7 +43,6 @@ const refreshConfig = async (): Promise<void> => {
   const fresh = await tryApi("fetch configuration", () => fetchConfig());
   if (fresh) {
     botConfig = fresh;
-    markBackendOk();
     if (botUsername && fresh.telegram.botUsername !== botUsername) {
       const username = botUsername;
       await tryApi("report bot identity", () => reportIdentity(username));
@@ -112,7 +111,6 @@ const identifyBot = async (bot: Bot): Promise<void> => {
     try {
       const me = await bot.api.getMe();
       botUsername = me.username ?? null;
-      markTelegramOk();
       logger.info("Bot identified", { username: me.username });
       return;
     } catch (error) {
@@ -171,8 +169,6 @@ const main = async (): Promise<void> => {
   const loops = [
     loop("outbox", config.outboxIntervalMs, async () => {
       await runOutboxCycle(bot);
-      markTelegramOk();
-      markBackendOk();
     }, stopped, interrupted),
 
     loop("status-board", config.boardIntervalMs, async () => {

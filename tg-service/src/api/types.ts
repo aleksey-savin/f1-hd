@@ -79,16 +79,11 @@ export type OutboxBatch = {
   notifications: OutboxItem[];
 };
 
-/**
- * Исход доставки. Дискриминированный юнион, а не мешок необязательных полей:
- * от `ok` зависят три разные ветки на бэкенде, и «забыл проверить флаг» тут
- * стоит повторной отправки. Ровно на этой арифметике флагов путался прежний
- * отправщик.
- */
 export type DeliveryOutcome =
-  | { id: string; ok: true; tgMessageId: number }
-  | { id: string; ok: false; retryable: true; reason: string }
-  | { id: string; ok: false; retryable: false; reason: string };
+  | { id: string; status: "sent"; tgMessageId: number }
+  | { id: string; status: "permanent"; reason: string }
+  | { id: string; status: "retryable"; reason: string; retryAt?: string }
+  | { id: string; status: "deferred"; reason: string; retryAt: string };
 
 export type BoardUser = {
   _id: string;

@@ -1,3 +1,4 @@
+const { removeTicketNotifications } = require("@/services/notifications/inbox");
 const { prepareNewTicket, startTicketAi, applyTicketDetails, cleanupTicketResources, buildAttachment, assertResponsiblesMayPerform } = require("../services/ticketLifecycle");
 const storage = require("../services/storage");
 
@@ -16,6 +17,10 @@ const {
   normalizeAnswer,
 } = require("../services/ticketQuestionnaire");
 const { attachStale } = require("../services/ticketActivity");
+const {
+  additionalPaymentTicketIds,
+  canFilterAdditionalPayment,
+} = require("../services/ticketAdditionalPayment");
 const { markSeen } = require("../services/ticketSeen");
 const { applyOrigin } = require("../services/messaging/origin");
 const { unreadIndex } = require("../services/ticketUnread");
@@ -156,21 +161,25 @@ exports.getAllOpened = async (req, res, next) => {
       finishedWorkTicketIds.map((id) => id.toString()),
     );
 
-    // Настройки нужны дважды — поясу клиента и правилам среза «давно без
-    // движения», поэтому читаем их один раз.
+    // Share preferences across list classifications and client timezone resolution.
     const preferences = await Preferences.findOne({});
+    const mayFilterAdditionalPayment = canFilterAdditionalPayment(req.auth, preferences);
 
     // Непрочитанное считает сервер: точка и «N новых» у строки — по движению
     // заявки и личному водяному знаку (services/ticketUnread), одним запросом
     // на весь список.
-    const unreadOf = await unreadIndex(allTickets, { userId: req.auth.userId });
-
     // Пояс клиента на всю страницу разом: подразделения и компании грузятся
     // пачкой, каскад считается в памяти — иначе был бы запрос на строку.
-    const clientTimezoneOf = await createClientTimezoneResolver({
-      preferences,
-      companyIds: allTickets.map((ticket) => ticket.company?._id),
-    });
+    const [unreadOf, clientTimezoneOf, additionalPaymentIds] = await Promise.all([
+      unreadIndex(allTickets, { userId: req.auth.userId }),
+      createClientTimezoneResolver({
+        preferences,
+        companyIds: allTickets.map((ticket) => ticket.company?._id),
+      }),
+      mayFilterAdditionalPayment
+        ? additionalPaymentTicketIds(allTickets, { preferences, mayReadWorks })
+        : null,
+    ]);
 
     const shortenedTickets = allTickets.map((ticket) => ({
       _id: ticket._id,
@@ -202,6 +211,9 @@ exports.getAllOpened = async (req, res, next) => {
       commentsCount: ticket.comments.length,
       scheduledWorks: worksByTicket.get(ticket._id.toString()) || [],
       hasFinishedWorks: finishedSet.has(ticket._id.toString()),
+      ...(additionalPaymentIds && {
+        hasAdditionalPayment: additionalPaymentIds.has(String(ticket._id)),
+      }),
       routineTask: ticket.routineTask,
       aiSpeech: ticket.aiSpeech,
       aiCategory: ticket.aiCategory,
@@ -217,6 +229,7 @@ exports.getAllOpened = async (req, res, next) => {
     res.status(200).json({
       tickets,
       staleRules: { thresholdDays: rules.thresholdDays },
+      ...(mayFilterAdditionalPayment && { canFilterAdditionalPayment: true }),
     });
   } catch (error) {
     next(new AppError("Failed to fetch opened tickets", 500, true, error));
@@ -1741,6 +1754,7 @@ exports.delete = async (req, res, next) => {
     if (ticket) {
       await cleanupTicketResources(ticket, req.auth);
       await Ticket.deleteOne({ _id: req.params.id });
+      await removeTicketNotifications(ticket);
 
       // «Диалоги»: удалённая заявка не должна держать личный чат привязанным —
       // отвязка не должна ломать удаление заявки, сбой только логируем (M2)
@@ -1820,6 +1834,7 @@ exports.deleteMultiple = async (req, res, next) => {
         }
 
         await Ticket.deleteOne({ _id: id });
+        await removeTicketNotifications(ticket);
 
         // «Диалоги»: то же самое для массового удаления, см. exports.delete (M2)
         require("@/services/messaging/bindings")

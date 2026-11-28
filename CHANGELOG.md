@@ -6,6 +6,11 @@ Changes relevant to people upgrading and maintaining an installation. Newest ver
 
 ### Added
 
+- Staff who can view services and tariffs can filter open tickets by hourly
+  service or chargeable work outside the service schedule. The filter is
+  available in the toolbar and filter panel. The work-based match also
+  requires permission to view work.
+
 - MCP keys with the new opt-in `proxmoxWrite` scope can manage resource company assignment, monitoring, maintenance windows and physical node inventory links. Events record the staff actor and key.
 
 - MCP keys can add, update, and delete tickets, comments and work records with the new opt-in `ticketsWrite` scope. Writes use the key creator’s current ticket access. Work tools require active time tracking.

@@ -467,7 +467,7 @@ exports.update = async (req, res, next) => {
     if (has("checkPhoneNumber"))
       preferences.checkPhoneNumber = body.checkPhoneNumber;
 
-    // «Уведомления»: personal заменяется присланным, каналы мержатся по полям
+    // Merge partial category and channel updates by field.
     // (канон «мерж по путям»). byEmail — потому что health пишет отправщик
     // при реальной отправке, форма его не знает. Группа byTelegram — единая:
     // в ней и групповые уведомления, и табло статусов; смена chatId или ветки
@@ -482,7 +482,7 @@ exports.update = async (req, res, next) => {
         ? { ...(prev.byEmail || {}), ...notify.byEmail }
         : prev.byEmail;
       preferences.notify = {
-        personal: notify.personal ?? prev.personal,
+        personal: { ...prev.personal, ...notify.personal },
         byEmail: mergedEmail,
         byTelegram: mergedTelegram,
       };

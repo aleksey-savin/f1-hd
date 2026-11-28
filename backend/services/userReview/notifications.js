@@ -1,3 +1,5 @@
+const { isDeniedAccount } = require("../accountDenial");
+
 /** Daily, consolidated, scoped review reminder. Backlog produces no per-source alerts. */
 const notifyReviewSummary = async ({
   users = [],
@@ -10,14 +12,12 @@ const notifyReviewSummary = async ({
   readSummary,
   upsert,
 }) => {
-  if (historyRunning || !prefs?.notify?.personal?.userReview) return 0;
+  if (historyRunning || !prefs || prefs.notify?.personal?.userReview === false) return 0;
   let sent = 0;
   for (const user of users) {
     if (
       user.isEndUser !== false ||
-      user.banned ||
-      user.deletedAt ||
-      user.isServiceAccount ||
+      isDeniedAccount(user) ||
       user.notify?.inApp?.userReview === false
     )
       continue;

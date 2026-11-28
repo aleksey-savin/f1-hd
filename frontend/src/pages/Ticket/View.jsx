@@ -155,18 +155,25 @@ const ViewTicket = () => {
   // приезда лоадера (действие, фоновая ревалидация), пока вкладка видна.
   // Сервер возвращает счётчик колокольчика: уведомления по этой заявке
   // прочитаны вместе с ней.
+  const [seenAttempt, setSeenAttempt] = useState(0);
+  const [seenError, setSeenError] = useState(null);
   useEffect(() => {
     if (document.visibilityState !== "visible") return;
-    api(`/api/tickets/${ticket.num}/seen`, { method: "POST" })
-      .then((seen) =>
-        useNotificationsStore
-          .getState()
-          .applyUnreadCount(seen.unreadCount, ticket._id),
-      )
-      .catch((error) =>
-        console.warn("Отметка «просмотрено» не удалась:", error),
-      );
-  }, [ticketData]);
+    const controller = new AbortController();
+    const markSeen = async () => {
+      try {
+        await api(`/api/tickets/${ticket.num}/seen`, { method: "POST", signal: controller.signal });
+        setSeenError(null);
+        const bell = useNotificationsStore.getState();
+        if (bell.open) await bell.fetchList();
+        else await bell.silentRefresh();
+      } catch (error) {
+        if (error.name !== "AbortError" && !controller.signal.aborted) setSeenError(ticket._id);
+      }
+    };
+    void markSeen();
+    return () => controller.abort();
+  }, [ticketData, ticket.num, ticket._id, seenAttempt]);
 
   // Вложения живут лентой в подвале описания: состояние (список, загрузка,
   // удаление) держит хук, а кнопка «Прикрепить» уходит в метку секции
@@ -431,6 +438,13 @@ const ViewTicket = () => {
   return (
     <div className="mx-auto w-full max-w-8xl">
       <Crumbs title={String(ticket.num)} section={ticket.isArchived ? "archive" : "tickets"} />
+
+      {seenError === ticket._id && (
+        <div role="alert" className="my-2 text-sm">
+          Не удалось отметить заявку прочитанной.
+          <Button variant="ghost" size="xs" onClick={() => setSeenAttempt((value) => value + 1)}>Повторить</Button>
+        </div>
+      )}
 
       {/* HERO */}
       <div className="mb-6 flex flex-wrap items-start gap-x-5 gap-y-3">

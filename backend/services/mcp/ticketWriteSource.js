@@ -145,7 +145,7 @@ async function mutate({ kind, action, args, keyId }) {
           if (adding) {
             row.ticketId = ticket._id;
             row.createdBy = auth.userId;
-            row.notifications = { lastAction: "new comment", pending: false };
+            row.notifications = { lastAction: "new comment", pending: true };
           }
         }
       }
@@ -176,7 +176,6 @@ async function mutate({ kind, action, args, keyId }) {
   if (action === "delete") await Model.deleteOne(claim);
   else {
     const release = { $unset: { mcpPendingWrite: 1 } };
-    if (kind === "comment" && adding) release.$set = { "notifications.pending": true };
     await Model.updateOne(claim, release, { timestamps: false });
   }
   return { id: String(receipt.record), ...(action === "delete" ? { deleted: true } : { revision: receipt.revision.toISOString() }) };

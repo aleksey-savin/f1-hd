@@ -61,6 +61,7 @@ import { cn } from "@/lib/utils";
 import { formatPhone } from "@/util/phone";
 
 import { AuthedUserContext } from "../../store/authed-user-context";
+import { notifyEventsFor, notifyValue } from "./permissions-catalog";
 import useInitialPrefs from "../../store/prefs";
 import { getPresence } from "./presence";
 import PresenceText from "./PresenceText";
@@ -148,7 +149,7 @@ const ViewUser = ({ user, tickets }) => {
   const canManageCompanies = can({ company: ["manage"] });
   // Вход под пользователем — своё право, а не следствие управления людьми.
   const canImpersonate = can({ user: ["impersonate"] });
-  const { modules: appModules } = useInitialPrefs();
+  const { modules: appModules, personalNotifications } = useInitialPrefs();
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -249,34 +250,20 @@ const ViewUser = ({ user, tickets }) => {
     }))
     .filter((group) => group.caps.length);
 
-  // Канал «в приложении» у заведённых до него не сохранён — отсутствие
-  // значит «включено», как считает сервер
-  const notifyRow = (label, key) => ({
-    label,
-    app: notify.inApp?.[key] !== false,
-    tg: notify.byTelegram?.[key],
-    em: notify.byEmail?.[key],
-  });
-  const notifyRows = notify
-    ? [
-        notifyRow("Новая заявка", "newTicket"),
-        // Ответственным по заявке бывает только сотрудник — клиенту строка
-        // ни о чём
-        ...(isEndUser
-          ? []
-          : [notifyRow("Статус ответственного", "respStateUpdate")]),
-        notifyRow("Изменение статуса заявки", "ticketStateUpdate"),
-        notifyRow("Изменения срока выполнения", "ticketDeadlineUpdate"),
-        notifyRow("Новые комментарии", "ticketNewComment"),
-        notifyRow("Запланированные работы", "scheduledWorks"),
-      ]
-    : [];
+  const notifyRows = notifyEventsFor({
+    personal: personalNotifications, modules: appModules, isEndUser, hasAction,
+  }).map((event) => ({
+    label: event.label,
+    app: notifyValue(notify, "inApp", event),
+    tg: notifyValue(notify, "byTelegram", event),
+    em: notifyValue(notify, "byEmail", event),
+  }));
   const tgConnected = Boolean(telegramBot?.isActive);
 
   // Клиенту каталог модулей не применим, но одно право у него штатное —
   // «все заявки своей компании»; секцию показываем и ему
   const showPermissions = canManageUsers && !isServiceAccount;
-  const showNotify = canManageUsers && Boolean(notify);
+  const showNotify = canManageUsers && Boolean(notify) && notifyRows.length > 0;
 
   // Техника (список + окружение) — при активном модуле инвентаря и праве на
   // него; служебным аккаунтам рабочее место не положено.

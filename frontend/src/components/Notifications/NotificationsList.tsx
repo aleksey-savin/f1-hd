@@ -1,5 +1,6 @@
 import { Link } from "@/components/app/navigation";
 
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import useNotificationsStore from "@/store/notifications";
 import type { NotificationItem } from "@/types/notification";
@@ -113,19 +114,30 @@ const NotificationsList = ({ onNavigate }: ListProps) => {
   const fetchList = useNotificationsStore((state) => state.fetchList);
   const facet = useNotificationsStore((state) => state.facet);
 
-  // Пока ждём первую порцию — ничего: пустое состояние соврало бы
-  if (!isLoaded) return null;
-
-  if (items.length === 0) {
-    return (
-      <p className="my-6 text-center text-sm text-muted-foreground">
-        {facet === "all" ? "Уведомлений пока нет" : "Уведомлений этого вида нет"}
-      </p>
-    );
-  }
+  const listError = useNotificationsStore((state) => state.listError);
+  const readErrors = useNotificationsStore((state) => state.readErrors);
+  const markRead = useNotificationsStore((state) => state.markRead);
+  const isLoading = useNotificationsStore((state) => state.isLoading);
 
   return (
     <>
+      {readErrors.filter((error) => error.facet === facet).map(({ key, target }) => (
+        <div key={key} role="alert" className="py-2 text-sm">
+          Не удалось отметить прочитанным.
+          <Button variant="ghost" size="xs" onClick={() => void markRead(target)}>Повторить</Button>
+        </div>
+      ))}
+      {listError && (
+        <div role="alert" className="py-2 text-sm">
+          Не удалось загрузить уведомления.
+          <Button variant="ghost" size="xs" onClick={() => void fetchList(listError)}>Повторить</Button>
+        </div>
+      )}
+      {isLoaded && !listError && items.length === 0 && (
+        <p className="my-6 text-center text-sm text-muted-foreground">
+          {facet === "all" ? "Уведомлений пока нет" : "Уведомлений этого вида нет"}
+        </p>
+      )}
       {items.map((item, index) => (
         <Row
           key={item._id}
@@ -134,10 +146,11 @@ const NotificationsList = ({ onNavigate }: ListProps) => {
           onNavigate={onNavigate}
         />
       ))}
-      {nextBefore && (
+      {nextBefore && !listError && (
         <div className="border-t border-border-soft py-2.5 text-center text-sm">
           <button
             type="button"
+            disabled={isLoading}
             onClick={() => void fetchList({ more: true })}
             className="cursor-pointer appearance-none border-0 bg-transparent p-0 font-medium text-accent-text hover:underline"
           >

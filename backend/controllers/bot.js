@@ -6,9 +6,10 @@ const TicketLog = require("@/models/ticketLog");
 const User = require("@/models/user");
 
 const { AppError } = require("@/middleware/errorHandling");
-const { NOTIFY_MAX_ATTEMPTS } = require("@/utils/retryPolicy");
+const { NOTIFY_MAX_ATTEMPTS, NOTIFY_RETRY_INTERVAL_MINUTES } = require("@/utils/retryPolicy");
 const { WORK_STATUSES } = require("@/utils/workStatuses");
 const logger = require("@/utils/logger");
+const deliveryAccess = require("@/services/notifications/deliveryAccess");
 const { isWaitingNotificationCurrent } = require("@/services/messaging/waiting-notifications");
 
 /**
@@ -100,20 +101,27 @@ exports.outboxPull = async (req, res, next) => {
           attemptsCounter: { $lt: NOTIFY_MAX_ATTEMPTS },
           // Свободно = аренды не было вовсе (поля нет у всего, что создано до
           // этого релиза) либо она истекла.
-          $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now } }],
+          $and: [
+            { $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now } }] },
+            { $or: [{ nextAttemptAt: null }, { nextAttemptAt: { $lte: now } }] },
+          ],
         },
         { $set: { leaseUntil, leaseId } },
         { sort: { createdAt: 1 }, returnDocument: "after" },
       );
 
       if (!notification) break;
+      let failureReason;
       if (!await isWaitingNotificationCurrent(notification)) {
-        await Notification.updateOne({ _id: notification._id, leaseId }, { $set: { failed: true, leaseId: null, leaseUntil: null } });
-        continue;
+        failureReason = "waiting-reminder-obsolete";
+      } else if (!await deliveryAccess.personalDeliveryAllowed(notification)) {
+        failureReason = "recipient-access-denied";
       }
-      if (notification.to?.chatId && !notification.to.globalChat && !notification.to.companyChat &&
-          await User.exists({ "telegramBot.chatId": String(notification.to.chatId), deletedAt: { $ne: null } })) {
-        await Notification.updateOne({ _id: notification._id, leaseId }, { $set: { failed: true, leaseId: null, leaseUntil: null } });
+      if (failureReason) {
+        await Notification.updateOne(
+          { _id: notification._id, leaseId, leaseUntil: { $gt: new Date() } },
+          { $set: { failed: true, failureReason, leaseId: null, leaseUntil: null } },
+        );
         continue;
       }
       claimed.push(notification);
@@ -152,7 +160,7 @@ exports.outboxAck = async (req, res, next) => {
   try {
     const { leaseId, results } = req.body || {};
 
-    if (!leaseId || !Array.isArray(results)) {
+    if (typeof leaseId !== "string" || !leaseId || !Array.isArray(results)) {
       return next(new AppError("Ожидаются leaseId и results", 400));
     }
 
@@ -160,69 +168,47 @@ exports.outboxAck = async (req, res, next) => {
     let ignored = 0;
 
     for (const result of results) {
-      /**
-       * Каждый элемент разбирается сам по себе.
-       *
-       * Дословно этим и болел почтовый отправщик: `return` вместо `continue`
-       * на пропущенном документе обрывал разбор всей пачки. Здесь опаснее
-       * другое — негодный `id` даёт CastError, и без своего try он унёс бы
-       * подтверждения всех остальных уведомлений, то есть отправленное ушло бы
-       * повторно.
-       */
-      let notification;
-      try {
-        // Аренда сверяется вместе с id: подтверждение по истёкшей аренде
-        // относится к попытке, которую очередь уже переиграла.
-        notification = await Notification.findOne({
-          _id: result?.id,
-          leaseId,
-        });
-      } catch (error) {
-        logger.log("warn", "Негодный идентификатор в подтверждении доставки", {
-          module: "bot",
-          id: String(result?.id),
-          error: error.message,
-        });
+      // Old workers report ok/retryable. They cannot identify an unattempted row.
+      const status = result?.status ?? (result?.ok === true ? "sent" :
+        result?.ok === false ? (result.retryable === false ? "permanent" : "retryable") : null);
+      if (typeof result?.id !== "string" || !/^[0-9a-f]{24}$/i.test(result.id) ||
+          !["sent", "permanent", "retryable", "deferred"].includes(status)) {
+        ignored += 1;
+        continue;
       }
+
+      const now = new Date();
+      let nextAttemptAt = null;
+      if (status === "retryable" || status === "deferred") {
+        nextAttemptAt = result.retryAt ? new Date(result.retryAt) :
+          new Date(now.getTime() + NOTIFY_RETRY_INTERVAL_MINUTES * 60_000);
+        if (!Number.isFinite(nextAttemptAt.getTime())) {
+          ignored += 1;
+          continue;
+        }
+      }
+      const attemptsCounter = status === "deferred" ? "$attemptsCounter" :
+        { $add: [{ $ifNull: ["$attemptsCounter", 0] }, 1] };
+      const failed = status === "retryable" ? { $gte: [attemptsCounter, NOTIFY_MAX_ATTEMPTS] } :
+        status === "permanent";
+      const notification = await Notification.findOneAndUpdate(
+        { _id: result.id, instrument: "telegram", leaseId, leaseUntil: { $gt: now }, sent: false, failed: false },
+        [{ $set: {
+          attemptsCounter, sent: status === "sent", failed, nextAttemptAt,
+          failureReason: { $literal: status === "sent" ? null : String(result.reason || status) },
+          leaseUntil: null, leaseId: null,
+        } }],
+        { updatePipeline: true, returnDocument: "after" },
+      );
 
       if (!notification) {
         ignored += 1;
         continue;
       }
-
-      notification.attemptsCounter += 1;
-      notification.leaseUntil = null;
-      notification.leaseId = null;
-
-      if (result.ok) {
-        notification.sent = true;
-        await notification.save();
-        await addTicketLog(
-          notification,
-          `отправлено telegram-уведомление ${recipientLabel(notification)}`,
-          "info",
-        );
-        applied += 1;
-        continue;
-      }
-
-      /**
-       * Безнадёжным уведомление становится по двум причинам: исчерпаны попытки
-       * или отправщик прямо сказал, что повторять незачем (бот заблокирован,
-       * чата больше нет). Второе — новое: раньше такие уведомления честно
-       * перебирались до предела попыток.
-       */
-      const exhausted = notification.attemptsCounter >= NOTIFY_MAX_ATTEMPTS;
-      if (exhausted || result.retryable === false) {
-        notification.failed = true;
-        await notification.save();
-        await addTicketLog(
-          notification,
-          `telegram-уведомление ${recipientLabel(notification)} не было отправлено`,
-          "danger",
-        );
-      } else {
-        await notification.save();
+      if (notification.sent) {
+        await addTicketLog(notification, `отправлено telegram-уведомление ${recipientLabel(notification)}`, "info");
+      } else if (notification.failed) {
+        await addTicketLog(notification, `telegram-уведомление ${recipientLabel(notification)} не было отправлено`, "danger");
       }
       applied += 1;
     }

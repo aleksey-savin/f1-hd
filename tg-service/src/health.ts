@@ -29,6 +29,20 @@ export const markBackendOk = (): void => {
   state.backendOkAt = Date.now();
 };
 
+export const readHealth = () => {
+  const now = Date.now();
+  const warmingUp = now - state.startedAt < STALE_MS;
+  const telegramFresh = now - state.telegramOkAt < STALE_MS;
+  const backendFresh = now - state.backendOkAt < STALE_MS;
+  return {
+    status: warmingUp || (telegramFresh && backendFresh) ? "ok" : "degraded",
+    version: buildInfo.version,
+    commit: buildInfo.commit,
+    telegramOkAt: state.telegramOkAt || null,
+    backendOkAt: state.backendOkAt || null,
+  };
+};
+
 export const startHealthServer = (): Server => {
   const server = createServer((req, res) => {
     if (req.url !== "/health") {
@@ -36,24 +50,9 @@ export const startHealthServer = (): Server => {
       return;
     }
 
-    const now = Date.now();
-    // Пока сервис только поднялся, отметок ещё нет — это не повод считать его
-    // больным, иначе контейнер перезапускался бы по кругу.
-    const warmingUp = now - state.startedAt < STALE_MS;
-    const telegramFresh = now - state.telegramOkAt < STALE_MS;
-    const backendFresh = now - state.backendOkAt < STALE_MS;
-    const healthy = warmingUp || (telegramFresh && backendFresh);
-
-    res.writeHead(healthy ? 200 : 503, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        status: healthy ? "ok" : "degraded",
-        version: buildInfo.version,
-        commit: buildInfo.commit,
-        telegramOkAt: state.telegramOkAt || null,
-        backendOkAt: state.backendOkAt || null,
-      }),
-    );
+    const health = readHealth();
+    res.writeHead(health.status === "ok" ? 200 : 503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(health));
   });
 
   // Только петля: наружу сервису слушать нечего, входящих портов у него нет.

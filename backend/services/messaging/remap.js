@@ -16,7 +16,7 @@ const reconcileMapping = async ({ message, conversation, ticket, by, assertLease
       if (String(ticket?._id) !== id) await Ticket.updateOne({ _id: id }, { $pull: { comments: existing._id } });
     }
     await assertLease();
-    await Comment.updateOne({ _id: existing._id }, { $set: { ticketId: ticket?._id || null, 'notifications.pending': false } });
+    await Comment.updateOne({ _id: existing._id }, { $set: { ticketId: ticket?._id || null, 'notifications.pending': false }, $unset: { notificationEvents: 1, notificationReady: 1, notificationLease: 1, notificationLeaseUntil: 1 } });
     await assertLease();
     if (ticket) await Ticket.updateOne({ _id: ticket._id }, { $addToSet: { comments: existing._id } });
     await Message.updateOne({ _id: message._id }, { $set: { commentId: existing._id } });

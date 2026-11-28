@@ -93,6 +93,7 @@ test("first unanswered message gives one personal alert at two minutes, independ
   assert.equal(f.notices.size, 1);
   const notice = [...f.notices.values()][0];
   assert.equal(notice.to.chatId, "tg-3");
+  assert.equal(notice.recipientUserId, id(3));
   assert.match(notice.text, /И ещё вопрос/);
   assert.match(notice.replyMarkup.inline_keyboard[0][0].url, /\/conversations\//);
   await f.notifier.run(at(121)); assert.equal(f.notices.size, 1);
@@ -105,6 +106,7 @@ test("a ten-minute wait escalates once to the configured forum topic", async () 
   const group = [...f.notices.values()].filter((notice) => notice.to.globalChat);
   assert.equal(group.length, 1);
   assert.equal(group[0].to.chatId, "team");
+  assert.equal(group[0].recipientUserId, undefined);
   assert.equal(group[0].to.messageThreadId, "17");
   assert.match(group[0].text, /10 мин/);
 });

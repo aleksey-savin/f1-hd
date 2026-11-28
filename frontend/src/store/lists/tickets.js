@@ -33,6 +33,7 @@ const FACET_DEFAULTS = {
   comments: "any",
   scheduledWorks: "any",
   routineTask: "any",
+  additionalPaymentOnly: false,
   searchTerm: "",
 };
 
@@ -152,6 +153,9 @@ const matchesFacets = (ticket, state, userId) => {
   if (state.scheduledWorks === "absent" && ticket.scheduledWorks?.length) {
     return false;
   }
+  if (state.additionalPaymentOnly && ticket.hasAdditionalPayment !== true) {
+    return false;
+  }
   if (!matchesComments(ticket, state.comments)) return false;
   return matchesSearch(ticket, state.searchTerm);
 };
@@ -210,11 +214,23 @@ const recalc = (state) => ({
 
 const fetchTickets = async () => api("/api/tickets/all-opened");
 
+const openedListState = (state, data) => {
+  const canFilterAdditionalPayment = data.canFilterAdditionalPayment === true;
+  const patch = {
+    originalList: data.tickets ?? [],
+    canFilterAdditionalPayment,
+    additionalPaymentOnly: canFilterAdditionalPayment && state.additionalPaymentOnly,
+    lastSyncedAt: Date.now(),
+  };
+  return { ...patch, ...recalc({ ...state, ...patch }) };
+};
+
 const useTicketFilterStore = create((set, get) => ({
   ...FACET_DEFAULTS,
   originalList: [],
   filteredList: [],
   queueCounts: {},
+  canFilterAdditionalPayment: false,
   isLoading: false,
   isSorting: false,
   lastSyncedAt: null,
@@ -239,15 +255,7 @@ const useTicketFilterStore = create((set, get) => ({
       set({ isLoading: false });
       return;
     }
-    set((state) => {
-      const next = { ...state, originalList: data.tickets ?? [] };
-      return {
-        originalList: next.originalList,
-        ...recalc(next),
-        isLoading: false,
-        lastSyncedAt: Date.now(),
-      };
-    });
+    set((state) => ({ ...openedListState(state, data), isLoading: false }));
   },
 
   // Фоновое обновление без флагов загрузки: список стоит на месте, меняются
@@ -262,14 +270,7 @@ const useTicketFilterStore = create((set, get) => ({
       console.warn("Фоновое обновление заявок пропущено:", error);
       return false;
     }
-    set((state) => {
-      const next = { ...state, originalList: data.tickets ?? [] };
-      return {
-        originalList: next.originalList,
-        ...recalc(next),
-        lastSyncedAt: Date.now(),
-      };
-    });
+    set((state) => openedListState(state, data));
   },
 
   /** Частичная правка фасетов — остальные значения остаются как были. */

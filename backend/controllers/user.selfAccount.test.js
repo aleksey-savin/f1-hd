@@ -278,3 +278,16 @@ test("client dashboard settings cannot include staff-only widgets", async () => 
   assert.equal(outcome.errors[0]?.statusCode, 422);
   assert.deepEqual(outcome.written, []);
 });
+
+test("a personal notification edit retains choices in other categories and channels", async () => {
+  const user = person();
+  user.set("notify.byEmail.reportApproval", false);
+  const saved = await updateAccount(user, { notify: {
+    inApp: { userReview: false }, byTelegram: { absenceDecision: false },
+  } });
+  assertCreated(saved);
+  assert.equal(user.notify.inApp.userReview, false);
+  assert.equal(user.notify.byTelegram.absenceDecision, false);
+  assert.equal(user.notify.byEmail.reportApproval, false);
+  assert.equal(user.notify.byEmail.absenceDecision, true);
+});

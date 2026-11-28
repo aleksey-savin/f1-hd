@@ -16,6 +16,7 @@ import {
 import { BackendError } from "../api/client.ts";
 import type { BotConfig, TicketSummary } from "../api/types.ts";
 import { config } from "../config.ts";
+import { markTelegramOk } from "../health.ts";
 import { logger } from "../logger.ts";
 import { clearDialog, getDialog, setDialog } from "../store/dialog.ts";
 import {
@@ -105,6 +106,11 @@ type ConfigSource = () => BotConfig | null;
 
 export const createBot = (getConfig: ConfigSource): Bot => {
   const bot = new Bot(config.botToken);
+  bot.api.config.use(async (next, method, payload, signal) => {
+    const response = await next(method, payload, signal);
+    if (response.ok) markTelegramOk();
+    return response;
+  });
 
   /**
    * Единая обработка: необработанный отказ в хендлере grammy иначе всплывает

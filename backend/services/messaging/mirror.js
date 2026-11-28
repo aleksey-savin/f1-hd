@@ -105,10 +105,10 @@ const mirrorToTicketLocked = async ({ message, ticket, conversation, identity, c
       ticketId: ticket._id,
       "channel.conversationId": conversation._id,
       "channel.direction": message.direction === "in" ? "in" : "out",
-      "notifications.pending": true,
+      $or: [{ "notifications.pending": true }, { notificationReady: true }],
       createdAt: { $lte: comment.createdAt },
     },
-    { $set: { "notifications.pending": false } },
+    { $set: { "notifications.pending": false }, $unset: { notificationEvents: 1, notificationReady: 1, notificationLease: 1, notificationLeaseUntil: 1 } },
   );
 
   await assertLease();

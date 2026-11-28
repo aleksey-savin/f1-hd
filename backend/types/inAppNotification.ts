@@ -64,6 +64,7 @@ export interface IInAppNotification {
   title: string;
   text: string;
   link: string;
+  eventAt?: Date;
   readAt: Date | null;
   createdAt: Date;
   updatedAt: Date;

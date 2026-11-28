@@ -611,3 +611,14 @@ test("two-factor grace date ends in organization time, including a timezone chan
   assert.equal(error, undefined);
   assert.equal(saves.at(-1).twoFactorPolicy.graceUntil.toISOString(), "2026-11-22T13:59:59.999Z");
 });
+
+test("a partial category update preserves stored switches omitted by older clients", async (t) => {
+  const saves = storedPreferences(t, {
+    notify: { personal: { absenceRequest: true, userReview: false } },
+  });
+  const { error } = await callUpdate({ notify: { personal: { reportDecision: true } } });
+  assert.equal(error, undefined);
+  assert.equal(saves[0].notify.personal.absenceRequest, true);
+  assert.equal(saves[0].notify.personal.userReview, false);
+  assert.equal(saves[0].notify.personal.reportDecision, true);
+});

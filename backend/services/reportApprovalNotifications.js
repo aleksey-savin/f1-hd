@@ -1,3 +1,5 @@
+const { eligibleRecipient } = require("./notifications/deliveryAccess");
+const { escapeHtml } = require("./telegramMessage");
 const Notification = require("@/models/notification");
 const Preferences = require("@/models/preferences");
 const Subdivision = require("@/models/subdivision");
@@ -89,7 +91,7 @@ const queue = async ({
 
   const documents = [];
   for (const user of recipients || []) {
-    if (!user) {
+    if (!eligibleRecipient(user)) {
       continue;
     }
     const who = `${user.lastName || ""} ${user.firstName || ""}`.trim();
@@ -106,19 +108,21 @@ const queue = async ({
       user.notify?.byTelegram?.[category] !== false
     ) {
       documents.push({
+        recipientUserId: user._id,
         instrument: "telegram",
         to: { chatId: user.telegramBot.chatId, applicant: who },
         title,
-        text: body,
+        text: escapeHtml(body),
       });
     }
 
     if (emailAllowed && user.email && user.notify?.byEmail?.[category] !== false) {
       documents.push({
+        recipientUserId: user._id,
         instrument: "email",
         to: { email: user.email, applicant: who },
         title: titleFor ? titleFor(user) : title,
-        text: body,
+        text: escapeHtml(body),
         // Своя вёрстка только у почты: в телеграме HTML не нужен, там текст
         html: htmlFor ? htmlFor(user) : null,
       });
@@ -129,7 +133,7 @@ const queue = async ({
   // Заголовок короткий (`title`), а не почтовая тема: в колокольчике он
   // стоит жирной строкой над текстом
   await pushInApp({
-    recipients,
+    recipients: (recipients || []).filter(eligibleRecipient),
     category,
     kind: category,
     title,

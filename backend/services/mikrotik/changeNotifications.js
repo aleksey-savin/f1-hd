@@ -437,10 +437,10 @@ function mongoNotifier({ baseUrl, log } = {}) {
     log,
     pushInApp: (args) => require("@/services/inAppNotifications").pushInApp(args),
     saveNotifications: (docs) => lazy("N", "@/models/notification").insertMany(docs),
-    loadPrefs: () => lazy("P", "@/models/preferences").findOne({}).lean(),
+    loadPrefs: () => lazy("P", "@/models/preferences").findOne({}),
     loadUsers: (ids) =>
       lazy("U", "@/models/user").find({ _id: { $in: ids } })
-        .select("firstName lastName email telegramBot notify isServiceAccount deletedAt banned").lean(),
+        .select("firstName lastName email telegramBot notify isServiceAccount deletedAt banned banExpires company.isActive").lean(),
     loadContext: (change) => mongoLoadContext(change, lazy),
     // Тот же расчёт права, что при предложении запроса
     loadApprovers: () => require("./changeProposals").mongoStore.listApprovers(),

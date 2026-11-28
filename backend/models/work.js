@@ -149,6 +149,7 @@ workSchema.index({ company: 1, finishedAt: -1 });
 workSchema.index({ taxiTripIds: 1 });
 
 // Живые обновления: работа двигает свои заявки и согласование (см. services/pulseTopics.js)
+workSchema.plugin(require("../services/notifications/sourceEvents").sourceEventPlugin, { kind: "Work" });
 workSchema.plugin(require("../services/pulsePlugin"), { model: "Work" });
 
 module.exports = mongoose.model("Work", workSchema);

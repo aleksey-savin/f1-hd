@@ -21,6 +21,9 @@ import TicketRow from "../../components/Ticket/Row";
 import { TICKET_STATE_GROUPS } from "../../components/Ticket/ticket-state";
 import useListSelection from "../../hooks/use-list-selection";
 import useLiveTopic from "@/hooks/use-live-topic";
+import { api } from "@/lib/api";
+import { assertBrowserSessionCurrent, browserSessionGeneration } from "@/util/browser-session.js";
+import { markTicketsSeen } from "@/util/mark-tickets-seen";
 import { warm } from "@/store/form-data";
 import useInitialPrefsStore from "@/store/prefs";
 import useNotificationsStore from "@/store/notifications";
@@ -91,6 +94,10 @@ const Tickets = () => {
   const canFilterByResponsible = !!can({
     ticket: { actions: ["readAll", "readCompanies"], connector: "OR" },
   });
+  const showAdditionalPayment =
+    store.canFilterAdditionalPayment &&
+    modules.finances?.isActive &&
+    can({ servicePlan: ["read"] });
 
   const groups = useMemo(
     () => (store.groupByState ? groupByState(store.filteredList) : null),
@@ -259,6 +266,13 @@ const Tickets = () => {
       ? "Только регламентные"
       : "Без регламентных",
   );
+  if (showAdditionalPayment && store.additionalPaymentOnly) {
+    activeFilters.push({
+      key: "additionalPayment",
+      label: "Доп. оплата",
+      onRemove: () => store.updateFilter({ additionalPaymentOnly: false }),
+    });
+  }
 
   const toolbar = (
     <>
@@ -285,6 +299,20 @@ const Tickets = () => {
           onChange={(value) => store.updateFilter({ companies: value })}
         />
       </span>
+      {showAdditionalPayment && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="aria-pressed:border-transparent aria-pressed:bg-primary/15 aria-pressed:text-accent-text aria-pressed:hover:bg-primary/20"
+          aria-pressed={store.additionalPaymentOnly}
+          onClick={() =>
+            store.updateFilter({ additionalPaymentOnly: !store.additionalPaymentOnly })
+          }
+        >
+          Доп. оплата
+        </Button>
+      )}
       {/* Только в очереди «Непрочитанные»: снять точки со всего, что в ней
           лежит, — то же «сбросить», что у фильтра, только для водяных знаков */}
       {store.queue === "unread" && store.queueCounts.unread > 0 && (
@@ -344,13 +372,29 @@ const Tickets = () => {
   // была бы неправдой. Колокольчик перечитывает счётчик: его уведомления по
   // этим заявкам тоже прочитаны.
   const markAllSeen = async () => {
-    await bulkRequest(
-      "/api/tickets/seen",
-      { ids: store.filteredList.map((ticket) => ticket._id) },
-      "Заявки отмечены прочитанными",
-    );
-    useNotificationsStore.getState().silentRefresh();
-    store.updateFilter({ queue: "all" });
+    const session = browserSessionGeneration();
+    setProcessing(true);
+    let complete = false;
+    try {
+      await markTicketsSeen(store.filteredList.map((ticket) => ticket._id), (ids) => {
+        assertBrowserSessionCurrent(session);
+        return api("/api/tickets/seen", { method: "POST", body: { ids } });
+      });
+      complete = true;
+    } catch {
+      if (session === browserSessionGeneration())
+        showToast("danger", "Не удалось отметить все заявки. Попробуйте ещё раз.");
+    } finally {
+      setProcessing(false);
+    }
+    if (session !== browserSessionGeneration()) return;
+    void useNotificationsStore.getState().silentRefresh();
+    const refreshed = await store.silentRefresh();
+    if (session !== browserSessionGeneration() || !complete) return;
+    showToast("success", "Заявки отмечены прочитанными");
+    const current = useTicketFilterStore.getState();
+    if (refreshed !== false && current.queue === "unread" && !current.filteredList.length)
+      current.updateFilter({ queue: "all" });
   };
 
   const ids = selection.selectedIds;
@@ -385,6 +429,7 @@ const Tickets = () => {
             applicantOptions={applicantOptions}
             responsibleOptions={responsibleOptions}
             categoryOptions={categoryOptions}
+            showAdditionalPayment={showAdditionalPayment}
           />
         }
         filterActive={activeFilters.length > 0}

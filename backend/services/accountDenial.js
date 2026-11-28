@@ -29,4 +29,9 @@ const isDeniedAccount = (user) =>
     isBanned(user) || user.company?.isActive === false || user.isServiceAccount,
   );
 
-module.exports = { isBanned, isDeniedAccount };
+const activeRecipientFilter = (now = new Date()) => ({
+  deletedAt: null, isServiceAccount: { $ne: true }, "company.isActive": { $ne: false },
+  $or: [{ banned: { $ne: true } }, { banExpires: { $lte: now, $ne: null } }],
+});
+
+module.exports = { isBanned, isDeniedAccount, activeRecipientFilter };

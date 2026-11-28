@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { markBackendOk } from "../health.ts";
 import { logger } from "../logger.ts";
 
 /**
@@ -96,11 +97,9 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     throw new BackendError(response.status, payload, message);
   }
 
-  if (response.status === 204) {
-    return null as T;
-  }
-
-  return (await response.json()) as T;
+  const payload = response.status === 204 ? null : await response.json();
+  markBackendOk();
+  return payload as T;
 }
 
 /** Сетевой сбой и 5xx повторимы; 4xx — нет, второй такой же запрос не поможет. */

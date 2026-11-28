@@ -94,6 +94,7 @@ const MIGRATIONS = [
   { id: "2026-11-11-grantProxmoxPermissions", script: "grantProxmoxPermissions.js", apply: true },
   { id: "2026-11-11-grantTicketMessaging", script: "grantTicketMessaging.js", apply: true },
   { id: "2026-11-12-upgradeConversationAccess", script: "upgradeConversationAccess.js", apply: true },
+  { id: "2026-11-24-migrateNotificationEvents", script: "migrateNotificationEvents.js", apply: true },
 ];
 // Намеренно НЕ в списке: eraseApiKeyValues.js (точка невозврата — руками),
 // renameRoleKeys.js и syncRoleCatalogue.js (инструменты дева), сиды каталогов,

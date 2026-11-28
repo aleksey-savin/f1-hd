@@ -38,10 +38,10 @@ const shouldBumpActivity = (doc) => {
   );
 };
 
-const mongoose = require("mongoose");
+
 
 const TicketRead = () => require("@/models/ticketRead");
-const InAppNotification = () => require("@/models/inAppNotification");
+
 
 /**
  * Водяной знак ДВИГАЕТСЯ ТОЛЬКО ВПЕРЁД (`$max`): «прочитать все» в колокольчике
@@ -80,7 +80,7 @@ const latestByTicket = (items) => {
   for (const item of items || []) {
     if (!item?.ticketId) continue;
     const key = String(item.ticketId);
-    const at = new Date(item.createdAt);
+    const at = new Date(item.eventAt ?? item.createdAt);
     if (!latest.has(key) || latest.get(key) < at) latest.set(key, at);
   }
   return latest;
@@ -110,86 +110,4 @@ const markTicketSeen = async (userId, ticketId, at = new Date()) => {
   return { seenAt: at, previousSeenAt: previous?.seenAt ?? null };
 };
 
-/**
- * Прочитать уведомления колокольчика: по заявке, по списку или все. Без
- * условия ничего не трогаем — «прочитать всё» должно быть сказано явно.
- *
- * Прочитать уведомление о заявке — значит увидеть заявку: строка в списке не
- * должна кричать «2 новых» о том, что человек только что прочитал в
- * колокольчике. Знак ставится на время уведомления (`latestByTicket`), и
- * только вперёд — кто заявку уже открывал, назад не откатится.
- *
- * `all` с `categories` — «прочитать все» при включённом фильтре колокольчика:
- * читает только показанный вид, кнопка делает то, что говорит.
- */
-const markInboxRead = async (
-  userId,
-  { ticketId, ticketIds, ids, all, categories } = {},
-) => {
-  const filter = { userId, readAt: null };
-  if (ticketId) filter.ticketId = ticketId;
-  else if (Array.isArray(ticketIds)) {
-    if (!ticketIds.length) return 0;
-    filter.ticketId = { $in: ticketIds };
-  } else if (Array.isArray(ids)) {
-    if (!ids.length) return 0;
-    filter._id = { $in: ids };
-  } else if (!all) return 0;
-  else if (categories) filter.category = { $in: categories };
-
-  const items = await InAppNotification()
-    .find(filter)
-    .select("ticketId createdAt")
-    .lean();
-  if (!items.length) return 0;
-
-  const result = await InAppNotification().updateMany(filter, {
-    $set: { readAt: new Date() },
-  });
-
-  const seen = latestByTicket(items);
-  if (seen.size) {
-    await TicketRead().bulkWrite(
-      [...seen].map(([seenTicketId, at]) => ({
-        updateOne: {
-          filter: { userId, ticketId: seenTicketId },
-          update: seenUpdate(at),
-          upsert: true,
-        },
-      })),
-      { ordered: false },
-    );
-  }
-  return result.modifiedCount ?? 0;
-};
-
-const unreadCount = (userId) =>
-  InAppNotification().countDocuments({ userId, readAt: null });
-
-/**
- * Непрочитанное по категориям — числа у чипов-фасетов колокольчика:
- * `{ ticketNewComment: 3, newTicket: 5 }`, категорий без непрочитанного нет.
- */
-const unreadByCategory = async (userId) => {
-  // aggregate не приводит типы, как find: userId из сессии — строка
-  const rows = await InAppNotification().aggregate([
-    {
-      $match: {
-        userId: new mongoose.Types.ObjectId(String(userId)),
-        readAt: null,
-      },
-    },
-    { $group: { _id: "$category", count: { $sum: 1 } } },
-  ]);
-  return Object.fromEntries(rows.map((row) => [row._id, row.count]));
-};
-
-module.exports = {
-  shouldBumpActivity,
-  latestByTicket,
-  markSeen,
-  markTicketSeen,
-  markInboxRead,
-  unreadCount,
-  unreadByCategory,
-};
+module.exports = { shouldBumpActivity, latestByTicket, markSeen, markTicketSeen };

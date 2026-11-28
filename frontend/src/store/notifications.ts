@@ -1,4 +1,4 @@
-import { onBrowserSessionChange } from "@/util/browser-session.js";
+import { browserSessionGeneration, onBrowserSessionChange } from "@/util/browser-session.js";
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
@@ -31,7 +31,8 @@ import { facetByKey, facetCategories } from "@/util/notification-facets";
 const PAGE = 30;
 const FACET_KEY = "notifications.facet";
 
-type ReadTarget = { ids: string[] } | { all: true };
+type ReadTarget = { ids: string[] } | { all: true; cutoff?: string };
+type ReadFailure = { facet: string; target: ReadTarget; key: string };
 
 const rememberedFacet = (): string => {
   try {
@@ -49,6 +50,8 @@ type NotificationsState = {
   isLoaded: boolean;
   isLoading: boolean;
   nextBefore: string | null;
+  listError: { more: boolean } | null;
+  readErrors: ReadFailure[];
   open: boolean;
   facet: string;
   setOpen: (open: boolean) => void;
@@ -56,16 +59,25 @@ type NotificationsState = {
   setFacet: (facet: string) => void;
   fetchSummary: () => Promise<void>;
   /** Сводку принёс пульс (components/app/PulseLoop) */
-  applySummary: (summary: NotificationsSummary) => Promise<void>;
+  applySummary: (summary: NotificationsSummary, request: number) => Promise<void>;
   /** Без индикаторов, сбои сети глотает */
   silentRefresh: () => Promise<void>;
   fetchList: (options?: { more?: boolean }) => Promise<void>;
   markRead: (target: ReadTarget) => Promise<void>;
-  /** Счётчик уже посчитал сервер (ответ «просмотрено» со страницы заявки) */
-  applyUnreadCount: (unreadCount: number, ticketId?: string | null) => void;
+
 };
 
 let listSeq = 0;
+let requestSeq = 0;
+let appliedCounts = 0;
+const pendingReads = new Set<string>();
+export const beginNotificationRequest = () => ++requestSeq;
+
+function acceptCounts(request: number) {
+  if (request < appliedCounts) return false;
+  appliedCounts = request;
+  return true;
+}
 
 // Прочитать уведомление — значит увидеть заявку (сервер двигает водяной знак):
 // строки со знаками «непрочитано» перечитываем сразу: водяной знак — личное
@@ -87,6 +99,8 @@ const useNotificationsStore = create<NotificationsState>()((set, get) => ({
   isLoaded: false,
   isLoading: false,
   nextBefore: null,
+  listError: null,
+  readErrors: [],
   open: false,
   facet: rememberedFacet(),
 
@@ -104,18 +118,20 @@ const useNotificationsStore = create<NotificationsState>()((set, get) => ({
       // приватное окно или запрет хранилища — выбор живёт до перезагрузки
     }
     // Прежний список — другого вида: прячем его сразу, а не после ответа
-    set({ facet: key, items: [], isLoaded: false, nextBefore: null });
+    set({ facet: key, items: [], isLoaded: false, listError: null, nextBefore: null });
     void get().fetchList();
   },
 
   fetchSummary: async () => {
+    const request = beginNotificationRequest();
     const summary = await api<NotificationsSummary>(
       "/api/notifications/summary",
     );
-    await get().applySummary(summary);
+    await get().applySummary(summary, request);
   },
 
-  applySummary: async (summary) => {
+  applySummary: async (summary, request) => {
+    if (!acceptCounts(request)) return;
     const changed =
       summary.unreadCount !== get().unreadCount ||
       summary.latestAt !== get().latestAt;
@@ -141,7 +157,8 @@ const useNotificationsStore = create<NotificationsState>()((set, get) => ({
     const before = more ? get().nextBefore : null;
     if (more && !before) return;
     const requestId = ++listSeq;
-    set({ isLoading: true });
+    const request = beginNotificationRequest();
+    set({ isLoading: true, listError: null });
     try {
       const params = new URLSearchParams({ limit: String(PAGE) });
       if (before) params.set("before", before);
@@ -153,8 +170,7 @@ const useNotificationsStore = create<NotificationsState>()((set, get) => ({
       if (requestId !== listSeq) return;
       set({
         items: more ? [...get().items, ...data.items] : data.items,
-        unreadCount: data.unreadCount,
-        unreadByCategory: data.unreadByCategory ?? {},
+        ...(acceptCounts(request) && { unreadCount: data.unreadCount, unreadByCategory: data.unreadByCategory ?? {} }),
         nextBefore: data.nextBefore,
         isLoaded: true,
         isLoading: false,
@@ -162,47 +178,39 @@ const useNotificationsStore = create<NotificationsState>()((set, get) => ({
     } catch (error) {
       if (requestId !== listSeq) return;
       console.warn("notifications: список не загрузился:", error);
-      set({ isLoading: false });
+      set({ isLoading: false, listError: { more } });
     }
   },
 
   markRead: async (target) => {
-    // «Прочитать все» при фильтре читает только показанный вид — в ленте
-    // сейчас только он, так что строки помечаем все
-    const categories = "all" in target ? facetCategories(get().facet) : null;
-    const data = await api<NotificationsReadResponse>(
-      "/api/notifications/read",
-      {
+    const session = browserSessionGeneration();
+    const facet = get().facet;
+    const key = JSON.stringify([session, facet, "ids" in target ? target.ids : "all"]);
+    if (pendingReads.has(key)) return;
+    const previous = get().readErrors.find((failure) => failure.key === key);
+    const operation = previous?.target ?? ("all" in target
+      ? { ...target, cutoff: target.cutoff ?? new Date().toISOString() }
+      : target);
+    const categories = "all" in operation ? facetCategories(facet) : null;
+    pendingReads.add(key);
+    try {
+      await api<NotificationsReadResponse>("/api/notifications/read", {
         method: "POST",
-        body: categories ? { ...target, categories } : target,
-      },
-    );
-    const now = new Date().toISOString();
-    const ids = "ids" in target ? new Set(target.ids) : null;
-    set({
-      unreadCount: data.unreadCount,
-      unreadByCategory: data.unreadByCategory ?? {},
-      items: get().items.map((item) =>
-        item.readAt || (ids && !ids.has(item._id))
-          ? item
-          : { ...item, readAt: now },
-      ),
-    });
-    refreshTicketLists();
-  },
-
-  applyUnreadCount: (unreadCount, ticketId = null) => {
-    const now = new Date().toISOString();
-    set({
-      unreadCount,
-      items: ticketId
-        ? get().items.map((item) =>
-            !item.readAt && item.ticketId === ticketId
-              ? { ...item, readAt: now }
-              : item,
-          )
-        : get().items,
-    });
+        body: categories ? { ...operation, categories } : operation,
+      });
+      if (session !== browserSessionGeneration()) return;
+      set({ readErrors: get().readErrors.filter((failure) => failure.key !== key) });
+      refreshTicketLists();
+      // Read the current facet afresh. A new item may have arrived during the
+      // write, or the reader may already have opened a different facet.
+      if (get().open) await get().fetchList();
+      else await get().silentRefresh();
+    } catch {
+      if (session !== browserSessionGeneration()) return;
+      if (!previous) set({ readErrors: [...get().readErrors, { key, facet, target: operation }] });
+    } finally {
+      pendingReads.delete(key);
+    }
   },
 }));
 
@@ -210,6 +218,8 @@ export default useNotificationsStore;
 
 onBrowserSessionChange(() => {
   listSeq++;
+  appliedCounts = beginNotificationRequest();
   useNotificationsStore.setState({ unreadCount: 0, unreadByCategory: {}, latestAt: null,
-    items: [], isLoaded: false, isLoading: false, nextBefore: null, open: false });
+    items: [], isLoaded: false, isLoading: false, listError: null, readErrors: [],
+    nextBefore: null, open: false });
 });

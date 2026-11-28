@@ -9,7 +9,7 @@ const { CATEGORIES } = require("@/services/notificationCategories");
 exports.list = [
   query("before")
     .optional({ values: "falsy" })
-    .isISO8601()
+    .custom(value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]+)?(?:~[a-fA-F0-9]{24})?$/.test(value) && Number.isFinite(Date.parse(value.split("~")[0])))
     .withMessage("Некорректный курсор"),
   query("limit")
     .optional({ values: "falsy" })
@@ -25,6 +25,7 @@ exports.list = [
 ];
 
 exports.read = [
+  body("cutoff").optional().isISO8601().withMessage("Некорректная дата"),
   body("ids").optional().isArray({ max: 200 }).withMessage("Некорректный список"),
   body("ids.*").isMongoId().withMessage("Некорректный идентификатор"),
   body("all").optional().isBoolean().withMessage("Некорректный флаг"),

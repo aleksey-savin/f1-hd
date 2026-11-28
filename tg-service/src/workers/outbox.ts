@@ -4,7 +4,7 @@ import { ackOutbox, pullOutbox } from "../api/backend.ts";
 import { tryApi } from "../api/client.ts";
 import type { DeliveryOutcome, OutboxItem } from "../api/types.ts";
 import { logger } from "../logger.ts";
-import { recordDelivery, wasDelivered } from "../store/deliveries.ts";
+import { cooldownUntil, recordCooldown, recordDelivery, wasDelivered } from "../store/deliveries.ts";
 
 /**
  * Доставка уведомлений.
@@ -25,9 +25,6 @@ import { recordDelivery, wasDelivered } from "../store/deliveries.ts";
  * а не занятое ожидание: процесс в это время обслуживает команды.
  */
 const SEND_GAP_MS = 60;
-
-/** Дольше этого не ждём даже по просьбе Telegram: аренду пора отпускать. */
-const MAX_RETRY_AFTER_MS = 30_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -71,7 +68,7 @@ const sendEither = async (
         common,
       );
     } catch (error) {
-      if (error instanceof GrammyError && error.error_code !== 429) {
+      if (error instanceof GrammyError && (error.error_code === 400 || error.error_code === 404) && !isPermanent(error) && !isBadButton(error)) {
         logger.warn("Rich message rejected, falling back to plain HTML", {
           id: item.id,
           description: error.description,
@@ -109,7 +106,7 @@ const deliver = async (bot: Bot, item: OutboxItem): Promise<DeliveryOutcome> => 
     logger.info("Notification already delivered, re-acknowledging", {
       id: item.id,
     });
-    return { id: item.id, ok: true, tgMessageId: already.tgMessageId ?? 0 };
+    return { id: item.id, status: "sent", tgMessageId: already.tgMessageId ?? 0 };
   }
 
   const common = {
@@ -135,7 +132,7 @@ const deliver = async (bot: Bot, item: OutboxItem): Promise<DeliveryOutcome> => 
 
     // 2. Записываем ДО подтверждения: подтверждение может не доехать.
     recordDelivery(item.id, message.message_id);
-    return { id: item.id, ok: true, tgMessageId: message.message_id };
+    return { id: item.id, status: "sent", tgMessageId: message.message_id };
   } catch (error) {
     if (error instanceof GrammyError) {
       // 429 разбирает ВЫЗЫВАЮЩИЙ: решение касается всей пачки, а не одного
@@ -150,96 +147,57 @@ const deliver = async (bot: Bot, item: OutboxItem): Promise<DeliveryOutcome> => 
         });
         return {
           id: item.id,
-          ok: false,
-          retryable: false,
+          status: "permanent",
           reason: error.description,
         };
       }
       return {
         id: item.id,
-        ok: false,
-        retryable: true,
+        status: "retryable",
         reason: error.description,
       };
     }
 
     if (error instanceof HttpError) {
-      return { id: item.id, ok: false, retryable: true, reason: "Telegram network failure" };
+      return { id: item.id, status: "retryable", reason: "Telegram network failure" };
     }
 
     logger.error("Unexpected send failure", error);
     return {
       id: item.id,
-      ok: false,
-      retryable: true,
+      status: "retryable",
       reason: error instanceof Error ? error.message : "unknown error",
     };
   }
 };
 
-/** Просьба Telegram подождать. Прежний отправщик её игнорировал. */
-const retryAfterMs = (error: unknown): number | null => {
-  if (error instanceof GrammyError && error.error_code === 429) {
-    const seconds = error.parameters?.retry_after;
-    return seconds ? Math.min(seconds * 1000, MAX_RETRY_AFTER_MS) : 1000;
-  }
-  return null;
-};
-
 export const runOutboxCycle = async (bot: Bot): Promise<void> => {
+  if (cooldownUntil() > Date.now()) return;
   const batch = await tryApi("pull the notification queue", () => pullOutbox());
-  if (!batch || batch.notifications.length === 0) {
-    return;
-  }
-
-  logger.debug("Claimed a batch of notifications", {
-    leaseId: batch.leaseId,
-    count: batch.notifications.length,
-  });
+  if (!batch?.notifications.length) return;
 
   const results: DeliveryOutcome[] = [];
-  let throttledFor: number | null = null;
-
+  let retryAt: string | undefined;
   for (const item of batch.notifications) {
-    if (throttledFor !== null) {
-      /**
-       * Telegram попросил притормозить. Остаток пачки не трогаем и отдаём
-       * повторяемым: аренда освободится подтверждением, и очередь предложит их
-       * заново — это честнее, чем держать аренду и молотить в закрытую дверь.
-       */
-      results.push({
-        id: item.id,
-        ok: false,
-        retryable: true,
-        reason: "Telegram asked us to slow down",
-      });
+    if (Date.parse(batch.leaseExpiresAt) <= Date.now()) break;
+    if (retryAt) {
+      results.push({ id: item.id, status: "deferred", retryAt, reason: "Telegram rate limit" });
       continue;
     }
-
     try {
       results.push(await deliver(bot, item));
     } catch (error) {
-      const wait = retryAfterMs(error);
-      if (wait !== null) {
-        throttledFor = wait;
-        results.push({
-          id: item.id,
-          ok: false,
-          retryable: true,
-          reason: "Telegram asked us to slow down",
-        });
-        continue;
-      }
-      throw error;
+      if (!(error instanceof GrammyError) || error.error_code !== 429) throw error;
+      const until = Date.now() + (error.parameters.retry_after || 1) * 1000;
+      recordCooldown(until);
+      retryAt = new Date(until).toISOString();
+      results.push({ id: item.id, status: "retryable", retryAt, reason: error.description });
+      logger.warn("Telegram rate-limited delivery", { retryAt });
+      continue;
     }
-
     await sleep(SEND_GAP_MS);
   }
-
-  await tryApi("acknowledge delivery", () => ackOutbox(batch.leaseId, results));
-
-  if (throttledFor !== null) {
-    logger.warn("Telegram rate-limited us, waiting", { ms: throttledFor });
-    await sleep(throttledFor);
+  if (results.length) {
+    await tryApi("acknowledge delivery", () => ackOutbox(batch.leaseId, results));
   }
 };

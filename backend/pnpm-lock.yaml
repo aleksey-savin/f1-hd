@@ -59,6 +59,9 @@ importers:
       helmet:
         specifier: ^8.3.0
         version: 8.3.0
+      htmlparser2:
+        specifier: ^10.1.0
+        version: 10.1.0
       imap-simple:
         specifier: ^5.1.0
         version: 5.1.0

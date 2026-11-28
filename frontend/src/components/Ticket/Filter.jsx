@@ -32,6 +32,11 @@ const SCHEDULED_WORKS_OPTIONS = [
   { value: "absent", label: "Нет" },
 ];
 
+const ADDITIONAL_PAYMENT_OPTIONS = [
+  { value: "all", label: "Все" },
+  { value: "present", label: "Есть" },
+];
+
 const COMMENT_OPTIONS = [
   { value: "any", label: "Все" },
   { value: "present", label: "Есть" },
@@ -51,6 +56,7 @@ const TicketFilter = ({
   applicantOptions = [],
   responsibleOptions = [],
   categoryOptions = [],
+  showAdditionalPayment = false,
 }) => {
   const { isEndUser } = useContext(AuthedUserContext);
   const can = useCan();
@@ -82,6 +88,19 @@ const TicketFilter = ({
                 value={store.scheduledWorks}
                 onChange={(value) =>
                   store.updateFilter({ scheduledWorks: value })
+                }
+              />
+            </Field>
+          )}
+
+          {showAdditionalPayment && (
+            <Field label="Доп. оплата">
+              <Segmented
+                ariaLabel="Доп. оплата"
+                options={ADDITIONAL_PAYMENT_OPTIONS}
+                value={store.additionalPaymentOnly ? "present" : "all"}
+                onChange={(value) =>
+                  store.updateFilter({ additionalPaymentOnly: value === "present" })
                 }
               />
             </Field>

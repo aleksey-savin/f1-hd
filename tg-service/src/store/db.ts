@@ -22,6 +22,10 @@ import { logger } from "../logger.ts";
 let db: DatabaseSync | null = null;
 
 const MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS outbox_cooldown (
+     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+     until_ms  INTEGER NOT NULL
+   )`,
   `CREATE TABLE IF NOT EXISTS sent_outbox (
      notification_id TEXT PRIMARY KEY,
      tg_message_id   INTEGER,

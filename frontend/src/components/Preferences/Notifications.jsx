@@ -10,6 +10,7 @@ import HealthRow from "@/components/app/HealthRow";
 import { SubLabel } from "@/components/app/Panel";
 
 import { AuthedUserContext } from "../../store/authed-user-context";
+import { globalNotifyEnabled, NOTIFY_EVENTS } from "../User/permissions-catalog";
 import SectionForm from "./SectionForm";
 import MailChannelFields from "./MailChannelFields";
 import { describeChannelHealth, describeCheckResult } from "./channel-health";
@@ -26,37 +27,6 @@ import {
 // пересоздаст его. Имя категории едино в трёх местах (prefs.notify.personal.X
 // ↔ user.notify.*) — конвенция новых категорий описана в ux-ui-guide
 // («Мой аккаунт»).
-const CATEGORIES = [
-  { key: "newTicket", label: "Новая заявка" },
-  { key: "respStateUpdate", label: "Изменение статуса ответственного" },
-  { key: "ticketStateUpdate", label: "Изменение статуса заявки" },
-  { key: "ticketDeadlineUpdate", label: "Изменения срока выполнения" },
-  { key: "ticketNewComment", label: "Новые комментарии к заявке" },
-  { key: "scheduledWorks", label: "Запланированные работы" },
-  // Категории появлялись в моделях, но в эту матрицу не попадали — глобальный
-  // выключатель у них есть, а включить его было негде
-  { key: "absenceRequest", label: "Запрос на отсутствие" },
-  { key: "absenceDecision", label: "Решение по отсутствию" },
-  { key: "reportApproval", label: "Отчёт на согласование" },
-  { key: "reportDecision", label: "Решение по отчёту" },
-  // Запросы ИИ-агентов на изменение Mikrotik: колокольчик и блок на главной
-  // работают всегда, выключается только Telegram и почта (личные настройки)
-  {
-    key: "mikrotikChange",
-    label: "Запросы ИИ-агентов по Mikrotik",
-    hint: "Telegram и почту можно выключить. Колокольчик и блок на главной работают всегда.",
-  },
-  // Предложения ИИ-агента по учёту техники: колокольчик работает всегда
-  {
-    key: "inventoryChange",
-    label: "Предложения ИИ-агента по технике",
-    hint: "Запрос на утверждение всегда приходит в Telegram. Итоги в Telegram и почту можно выключить. Колокольчик работает всегда.",
-  },
-  // «Диалоги»: колокольчик о сообщении, которое ждёт ответа, и — тем, кто
-  // ведёт настройки, — о сбое канала связи (только в приложении)
-  { key: "conversationMessage", label: "Диалоги и каналы связи" },
-];
-
 const PrefsNotifications = ({ prefs }) => {
   const authedUser = useContext(AuthedUserContext);
   const [notify, setNotify] = useState(() => ({
@@ -186,18 +156,18 @@ const PrefsNotifications = ({ prefs }) => {
           Выключенная категория исчезает из личных настроек сотрудников.
         </p>
       </div>
-      {CATEGORIES.map(({ key, label, hint }) => (
+      {NOTIFY_EVENTS.map((event) => (
         <SettingRow
-          key={key}
-          title={label}
-          hint={hint}
-          htmlFor={`prefs-cat-${key}`}
+          key={event.key}
+          title={event.label}
+          hint={event.hint}
+          htmlFor={`prefs-cat-${event.key}`}
           className="py-3"
         >
           <Switch
-            id={`prefs-cat-${key}`}
-            checked={!!notify.personal[key]}
-            onCheckedChange={(value) => patch("personal", key, value)}
+            id={`prefs-cat-${event.key}`}
+            checked={globalNotifyEnabled(notify.personal, event)}
+            onCheckedChange={(value) => patch("personal", event.key, value)}
           />
         </SettingRow>
       ))}

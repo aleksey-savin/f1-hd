@@ -39,3 +39,19 @@ test("history scan never floods the notification inbox while backlog is being an
   });
   assert.equal(calls, 0);
 });
+
+test("missing review switches on legacy records enable the bell and explicit false mutes it", async () => {
+  const delivered = [];
+  const allowed = { isEndUser: false, _id: "eligible", banned: true, banExpires: new Date(0) };
+  const input = {
+    users: [allowed, { ...allowed, _id: "muted", notify: { inApp: { userReview: false } } }],
+    prefs: { notify: { personal: {} } },
+    canFor: async () => () => true,
+    readStamp: async () => null, readSummary: async () => ({ pending: 2 }),
+    upsert: async (row) => delivered.push(row.userId), writeStamp: async () => {},
+  };
+  await notifyReviewSummary(input);
+  input.prefs.notify.personal.userReview = false;
+  await notifyReviewSummary(input);
+  assert.deepEqual(delivered, ["eligible"]);
+});

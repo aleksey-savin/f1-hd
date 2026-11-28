@@ -9,7 +9,6 @@ process.env.MAIL_MODE = "live";
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
 const net = require("node:net");
 const tls = require("node:tls");
 const mongoose = require("mongoose");
@@ -18,35 +17,10 @@ const mongoose = require("mongoose");
 // секунд в ожидании подключения
 mongoose.set("bufferCommands", false);
 
-/**
- * Модель заявок подменена в require.cache до загрузки очереди: models/ticket.js на
- * верхнем уровне зовёт initCounter(), и без базы в выводе остаётся «Failed to
- * initialize counter» (тот же приём, что в controllers/company.access.test.js;
- * одного bufferCommands мало — он лишь заставляет initCounter упасть сразу, а не
- * через десять секунд). Очередь зовёт только Ticket.findById(...).select(...) —
- * тесты подменяют его в stubModels; неподменённый вызов падает, как прежде падал
- * запрос настоящей модели без базы.
- */
-const ticketModel = require.resolve("@/models/ticket");
-const ticketStub = new Module(ticketModel);
-ticketStub.filename = ticketModel;
-ticketStub.loaded = true;
-ticketStub.exports = {
-  Ticket: {
-    findById: () => ({
-      select: async () => {
-        throw new Error("Ticket.findById не подменён тестом");
-      },
-    }),
-  },
-};
-require.cache[ticketModel] = ticketStub;
-
 const Notification = require("@/models/notification");
 const Preferences = require("@/models/preferences");
 const TicketLog = require("@/models/ticketLog");
-const { Ticket } = require("@/models/ticket");
-const User = require("@/models/user");
+const deliveryAccess = require("@/services/notifications/deliveryAccess");
 const logger = require("@/utils/logger");
 const mailSend = require("@/services/mail/send");
 const health = require("@/services/mail/health");
@@ -225,13 +199,9 @@ const stubModels = (
     notify: { byEmail: channel ?? { isActive: mailOn } },
   }));
   t.mock.method(Preferences, "updateOne", healthWrite);
-  t.mock.method(Ticket, "findById", (id) => ({
-    select: async () => (deletedTickets.includes(id) ? null : { _id: id }),
-  }));
-  t.mock.method(User, "findOne", (filter) => ({
-    select: async () =>
-      serviceEmails.includes(filter.email) ? { isServiceAccount: true } : null,
-  }));
+  t.mock.method(deliveryAccess, "personalDeliveryAllowed", async (notice) =>
+    !deletedTickets.includes(notice.ticketId) && !serviceEmails.includes(notice.intendedEmail || notice.to?.email));
+
 };
 
 // Журнал в памяти: уровень, текст и метаданные каждой записи. Подмена заодно
@@ -326,9 +296,11 @@ test("удалённая заявка и служебная учётка сни�
 
   await sendPendingEmails({ queue, send });
 
-  assert.deepEqual(queue.drops, ["n1", "n3"]);
+  assert.deepEqual(queue.drops, []);
   assert.deepEqual(queue.acks, [
+    { id: "n1", fields: { failed: true, failureReason: "recipient-access-denied" } },
     { id: "n2", fields: { failed: true } },
+    { id: "n3", fields: { failed: true, failureReason: "recipient-access-denied" } },
     { id: "n4", fields: { attemptsCounter: 1, sent: true } },
   ]);
   assert.deepEqual(sent, ["n4"]);

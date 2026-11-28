@@ -54,12 +54,14 @@ const inAppNotificationSchema = new Schema(
     title: { type: String, required: true },
     text: { type: String, default: "" },
     link: { type: String, default: "" },
+    eventAt: Date,
     readAt: { type: Date, default: null },
   },
   { timestamps: true },
 );
 
 // Список колокольчика и счётчик непрочитанного одного человека
+inAppNotificationSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 inAppNotificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 });
 // «Открыл заявку — её уведомления прочитаны»
 inAppNotificationSchema.index({ userId: 1, ticketId: 1 });

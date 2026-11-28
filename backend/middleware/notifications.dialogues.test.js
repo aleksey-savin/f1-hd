@@ -42,14 +42,19 @@ const produce = async (t, extra = {}) => {
     async save() {}, ...extra,
   };
   t.mock.method(Preferences, "findOne", () => query(prefs));
-  t.mock.method(Comment, "find", () => query([comment]));
-  t.mock.method(Ticket, "findById", async () => ticket);
+  let pending = true;
+  t.mock.method(Comment.collection, "findOneAndUpdate", async () => pending ? { _id: "comment", notificationEvents: {
+    event1: { at: new Date(1000), data: { ...comment, createdBy: "author" }, tickets: [ticket] },
+  } } : null);
+  t.mock.method(Comment.collection, "updateOne", async () => { pending = false; });
+  t.mock.method(Ticket, "findById", () => query(ticket));
   t.mock.method(User, "findById", async (id) => users.find((user) => user._id === id));
   t.mock.method(User, "find", () => query(users));
+  t.mock.method(require("@/services/permissions"), "canFor", async () => () => false);
   t.mock.method(Notification.prototype, "save", async function () { queued.push(this.toObject()); });
-  t.mock.method(InAppNotification, "insertMany", async (items) => { bell.push(...items); return items; });
+  t.mock.method(InAppNotification, "updateOne", async (filter, change) => { bell.push(change.$setOnInsert); return { upsertedCount: 1 }; });
   await createCommentNotifications();
-  assert.equal(comment.notifications.pending, false);
+  assert.equal(pending, false);
   return { queued, bell };
 };
 

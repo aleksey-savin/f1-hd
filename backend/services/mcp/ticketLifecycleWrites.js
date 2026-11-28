@@ -1,3 +1,4 @@
+const { removeTicketNotifications } = require("@/services/notifications/inbox");
 const { Types } = require("mongoose");
 const { Ticket } = require("../../models/ticket");
 const User = require("../../models/user");
@@ -74,6 +75,7 @@ async function remove(ticket, receipt, args, auth) {
     }
   }
   if (!receipt.deletionClaimed) throw new AppError("Ticket not found.", 404);
+  await removeTicketNotifications({ _id: receipt.record, num: args.num });
   await cleanupTicketResources({ _id: receipt.record, num: args.num,
     attachments: (receipt.fileNames ?? []).map(name => ({ name })) }, auth);
   await endBindingsForTicket(receipt.record, "deleted");

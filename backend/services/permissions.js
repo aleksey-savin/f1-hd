@@ -258,7 +258,7 @@ const canFor = async (user) => {
  * @param {string} actionId — действие словаря, например `ticket.perform`
  * @returns {Promise<object>} `{ $or: [...] }`
  */
-const permissionFilter = async (actionId) => {
+const permissionFilter = async (actionId, { includeExpiredBans = false } = {}) => {
   const [resource, action] = String(actionId).split(".");
   if (!isKnownAction(resource, action)) {
     throw new Error(`Неизвестное право: ${actionId}`);
@@ -307,7 +307,7 @@ const permissionFilter = async (actionId) => {
   // уровнем `$and`: потребители читают `.$or` фрагмента
   // (services/reportApproval.js) и разворачивают его, и всё, что осталось бы
   // снаружи, при таком развороте потерялось бы.
-  const usable = { deletedAt: null, banned: { $ne: true }, isServiceAccount: { $ne: true } };
+  const usable = includeExpiredBans ? require("./accountDenial").activeRecipientFilter() : { deletedAt: null, banned: { $ne: true }, isServiceAccount: { $ne: true } };
   const branches = conditions.map((condition) => ({
     ...condition,
     ...usable,

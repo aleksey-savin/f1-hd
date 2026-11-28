@@ -9,75 +9,10 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import HealthRow from "@/components/app/HealthRow";
 import { useDraftSection } from "@/components/app/draft-context";
+import { useCan } from "@/store/authed-user";
 import { cn } from "@/lib/utils";
 
-import { NOTIFY_CHANNELS } from "../permissions-catalog";
-
-// Категории личных уведомлений. Матрица «событие × канал» — вместо двух
-// легаси-списков свитчей. visibilityKey — он же ключ поля в user.notify.
-//
-// Скрытые глобальными настройками категории всё равно уходят в теле запроса
-// текущими значениями, иначе каждое сохранение молча сбрасывало бы их в
-// false (баг легаси).
-const CATEGORIES = [
-  { name: "NewTicket", label: "Новая заявка", visibilityKey: "newTicket" },
-  {
-    name: "RespStateUpdate",
-    label: "Изменение статуса ответственного за заявку",
-    visibilityKey: "respStateUpdate",
-    // Ответственным по заявке бывает только сотрудник — клиенту строка ни о чём
-    staffOnly: true,
-  },
-  {
-    name: "TicketStateUpdate",
-    label: "Изменение статуса заявки",
-    visibilityKey: "ticketStateUpdate",
-  },
-  {
-    name: "TicketDeadlineUpdate",
-    label: "Изменения срока выполнения",
-    visibilityKey: "ticketDeadlineUpdate",
-  },
-  {
-    name: "TicketNewComment",
-    label: "Новые комментарии",
-    visibilityKey: "ticketNewComment",
-  },
-  {
-    name: "ScheduledWorks",
-    label: "Запланированные работы",
-    visibilityKey: "scheduledWorks",
-  },
-  {
-    name: "MikrotikChange",
-    label: "Запросы ИИ-агентов по Mikrotik",
-    visibilityKey: "mikrotikChange",
-    hint: "Telegram и почту можно выключить. Колокольчик и блок на главной работают всегда.",
-    staffOnly: true,
-    // Колокольчик у этой категории не выключается: решение за человеком,
-    // запрос не должен пропасть молча
-    alwaysInApp: true,
-  },
-  {
-    name: "InventoryChange",
-    label: "Предложения ИИ-агента по технике",
-    visibilityKey: "inventoryChange",
-    hint: "Запрос на утверждение всегда приходит в Telegram. Итоги в Telegram и почту можно выключить. Колокольчик работает всегда.",
-    staffOnly: true,
-    // Колокольчик не выключается: решение за человеком, предложение не должно пропасть молча
-    alwaysInApp: true,
-  },
-  {
-    name: "ConversationMessage",
-    label: "Диалоги и каналы связи",
-    visibilityKey: "conversationMessage",
-    // «Диалоги» — рабочее место сотрудника; письмо и бот о сообщении из
-    // мессенджера были бы шумом — только колокольчик. Той же строкой —
-    // сбой канала связи (его получают те, кто ведёт настройки)
-    staffOnly: true,
-    inAppOnly: true,
-  },
-];
+import { editableNotify, notifyEventsFor, notifyValue, NOTIFY_CHANNELS } from "../permissions-catalog";
 
 // На телефоне колонкам хватает только иконок: три подписи в 366 px не встают
 const CHANNEL_ICONS = {
@@ -86,15 +21,7 @@ const CHANNEL_ICONS = {
   byEmail: RiMailLine,
 };
 
-// Канал «в приложении» есть у каждого, и у людей, заведённых до него, поля
-// нет: отсутствие значит «включено» — как считает и сервер. У почты и
-// Telegram сохранённое значение читается как есть.
-const channelValue = (notify, channel, key) =>
-  channel === "inApp"
-    ? notify.inApp?.[key] !== false
-    : !!notify[channel]?.[key];
-
-const valueKey = (channel, category) => `${channel}:${category.name}`;
+const valueKey = (channel, category) => `${channel}:${category.key}`;
 
 const channelHeader = ({ key, label }) => {
   const Icon = CHANNEL_ICONS[key];
@@ -110,40 +37,28 @@ const channelHeader = ({ key, label }) => {
 };
 
 const Notifications = ({ user, initialPrefs }) => {
-  const [values, setValues] = useState(() => {
-    const notify = user.notify ?? {};
-    const initial = {};
-    for (const category of CATEGORIES) {
-      for (const { key: channel } of NOTIFY_CHANNELS) {
-        initial[valueKey(channel, category)] = channelValue(
-          notify,
-          channel,
-          category.visibilityKey,
-        );
-      }
-    }
-    return initial;
+  const can = useCan();
+  const visibleCategories = notifyEventsFor({
+    personal: initialPrefs.personalNotifications,
+    modules: initialPrefs.modules,
+    isEndUser: user.isEndUser,
+    hasAction: (id) => {
+      const [resource, action] = id.split(".");
+      return can({ [resource]: [action] });
+    },
   });
-
+  const [values, setValues] = useState({});
   useDraftSection(() => {
     const notify = {};
     for (const { key: channel } of NOTIFY_CHANNELS) {
-      notify[channel] = {};
-      for (const category of CATEGORIES) {
-        if (category.inAppOnly && channel !== "inApp") continue;
-        if (category.alwaysInApp && channel === "inApp") continue;
-        notify[channel][category.visibilityKey] =
-          !!values[valueKey(channel, category)];
+      for (const category of visibleCategories) {
+        const value = values[valueKey(channel, category)];
+        if (value === undefined || value === notifyValue(user.notify, channel, category) || !editableNotify(category, channel)) continue;
+        (notify[channel] ??= {})[category.key] = value;
       }
     }
     return { notify };
   });
-
-  const visibleCategories = CATEGORIES.filter(
-    (category) =>
-      initialPrefs.personalNotifications?.[category.visibilityKey] &&
-      (!category.staffOnly || !user.isEndUser),
-  );
 
   const tgDisabled =
     !user.telegramBot?.isActive || !initialPrefs.telegramNotifications;
@@ -151,7 +66,7 @@ const Notifications = ({ user, initialPrefs }) => {
   // «В приложении» не выключается никем: транспорта у него нет
   const channelDisabled = { inApp: false, byTelegram: tgDisabled, byEmail: emailDisabled };
 
-  const toggle = (key) => setValues((prev) => ({ ...prev, [key]: !prev[key] }));
+  const toggle = (key, checked) => setValues((prev) => ({ ...prev, [key]: checked }));
 
   // Каналы, выключенные глобально, перечисляем одной фразой: три отдельных
   // предупреждения подряд превращали шапку секции в стену.
@@ -214,7 +129,7 @@ const Notifications = ({ user, initialPrefs }) => {
       </div>
       {visibleCategories.map((category) => (
         <div
-          key={category.name}
+          key={category.key}
           className="flex items-center border-t border-border-soft px-5 py-3.5"
         >
           <span className="min-w-0 flex-1 pe-2">
@@ -239,9 +154,9 @@ const Notifications = ({ user, initialPrefs }) => {
               >
                 <Checkbox
                   className={cn("size-5", disabled && "opacity-40")}
-                  checked={forcedOn || values[key]}
+                  checked={values[key] ?? notifyValue(user.notify, channel, category)}
                   disabled={disabled}
-                  onCheckedChange={() => toggle(key)}
+                  onCheckedChange={(checked) => toggle(key, checked)}
                   aria-label={`${category.label} — ${label}`}
                 />
               </span>

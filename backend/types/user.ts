@@ -19,6 +19,7 @@ export interface IUserNotifyCategories {
   conversationMessage?: boolean;
   mikrotikChange?: boolean;
   inventoryChange?: boolean;
+  userReview?: boolean;
 }
 
 /** @deprecated одна форма на все каналы — IUserNotifyCategories */

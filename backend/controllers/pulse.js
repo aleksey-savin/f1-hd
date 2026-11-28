@@ -65,8 +65,8 @@ exports.pulse = async (req, res, next) => {
       topics,
       tickets,
     };
-    if (since === null || bus.userRev(auth.userId) > since) {
-      body.notifications = await summaryFor(auth.userId);
+    if (since === null || bus.userRev(auth.userId) > since || all.tickets > since || all.team > since) {
+      body.notifications = await summaryFor(auth);
     }
 
     res.set("Cache-Control", "no-store");

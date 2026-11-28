@@ -11,7 +11,7 @@ const oneLine = (text, max) => {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 };
 const personName = (user) => oneLine([user?.firstName, user?.lastName].filter(Boolean).join(" "), 80);
-const usable = (user) => Boolean(user) && !user.deletedAt && user.isServiceAccount !== true && user.banned !== true;
+const { eligibleRecipient: usable } = require("./deliveryAccess");
 
 function createFanOut({ loadUsers, loadPrefs, saveNotifications, pushInApp, category, log, logPrefix = "Notification" }) {
   const CATEGORY = category;
@@ -36,10 +36,10 @@ function createFanOut({ loadUsers, loadPrefs, saveNotifications, pushInApp, cate
     for (const user of users) {
       const who = personName(user);
       if (tgOn && user.telegramBot?.isActive && user.telegramBot.chatId && (tgForce || user.notify?.byTelegram?.[CATEGORY] !== false)) {
-        docs.push({ instrument: "telegram", to: { chatId: user.telegramBot.chatId, applicant: who }, title, text: escapeHtml(telegram.text), replyMarkup: telegram.replyMarkup });
+        docs.push({ recipientUserId: user._id, instrument: "telegram", to: { chatId: user.telegramBot.chatId, applicant: who }, title, text: escapeHtml(telegram.text), replyMarkup: telegram.replyMarkup });
       }
       if (mailOn && user.email && user.notify?.byEmail?.[CATEGORY] !== false) {
-        docs.push({ instrument: "email", to: { email: user.email, applicant: who }, title: mailTitle, text: mail });
+        docs.push({ recipientUserId: user._id, instrument: "email", to: { email: user.email, applicant: who }, title: mailTitle, text: mail });
       }
     }
     // Каналы независимы: сбой одного не отменяет другой. В журнал — только сообщение ошибки.

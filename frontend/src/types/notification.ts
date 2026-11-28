@@ -80,7 +80,7 @@ export type NotificationsListResponse = {
   items: NotificationItem[];
   unreadCount: number;
   unreadByCategory: UnreadByCategory;
-  /** Курсор следующей страницы — createdAt последней строки; null — конец */
+  /** Opaque cursor for the next page, or null at the end. */
   nextBefore: string | null;
 };
 

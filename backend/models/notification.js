@@ -14,6 +14,8 @@ const notificationSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: "Ticket",
     },
+    recipientUserId: { type: Schema.Types.ObjectId, ref: "User" },
+    workId: { type: Schema.Types.ObjectId, ref: "Work" },
     commentId: {
       type: Schema.Types.ObjectId,
       ref: "Comment",
@@ -53,6 +55,8 @@ const notificationSchema = new Schema(
     richMessage: { type: Schema.Types.Mixed, default: null },
     sent: { type: Boolean, default: false },
     failed: { type: Boolean, default: false },
+    failureReason: String,
+    nextAttemptAt: Date,
     attemptsCounter: { type: Number, default: 0 },
     // Кому письмо предназначалось до подмены получателя в песочнице
     // (MAIL_MODE=sandbox). В остальных режимах пусто.

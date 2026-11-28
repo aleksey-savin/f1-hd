@@ -3,8 +3,7 @@ const crypto = require("crypto");
 const Notification = require("@/models/notification");
 const Preferences = require("@/models/preferences");
 const TicketLog = require("@/models/ticketLog");
-const { Ticket } = require("@/models/ticket");
-const User = require("@/models/user");
+const deliveryAccess = require("@/services/notifications/deliveryAccess");
 
 const logger = require("@/utils/logger");
 const { NOTIFY_MAX_ATTEMPTS, NOTIFY_RETRY_INTERVAL_MINUTES } = require("@/utils/retryPolicy");
@@ -400,31 +399,13 @@ exports.sendPendingEmails = async ({
      * после аренды (at-least-once, см. начало файла).
      */
     try {
-      // Заявка удалена — уведомление о ней бессмысленно.
-      if (notification.ticketId) {
-        const ticket = await Ticket.findById(notification.ticketId).select("_id");
-        if (!ticket) {
-          await queue.drop(notification, leaseId);
-          continue;
-        }
-      }
-
       if (!notification.to?.email) {
         await queue.ack(notification, leaseId, { failed: true });
         continue;
       }
 
-      /**
-       * Служебным учёткам не пишем. А вот ОТСУТСТВИЕ пользователя больше не
-       * повод удалять письмо: прежний код удалял всё, чей адрес не нашёлся в
-       * `users`, — то есть тихо выбрасывал переписку с внешними адресатами,
-       * которые пишут в поддержку почтой и учётки не имеют.
-       */
-      const account = await User.findOne({ email: notification.intendedEmail || notification.to.email }).select(
-        "isServiceAccount deletedAt",
-      );
-      if (account?.isServiceAccount || account?.deletedAt) {
-        await queue.drop(notification, leaseId);
+      if (!await deliveryAccess.personalDeliveryAllowed(notification)) {
+        await queue.ack(notification, leaseId, { failed: true, failureReason: "recipient-access-denied" });
         continue;
       }
 

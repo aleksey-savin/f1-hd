@@ -56,11 +56,10 @@ const snapshot = (user) =>
     ? { _id: user._id, firstName: user.firstName, lastName: user.lastName }
     : null;
 
-const usable = (user) =>
-  Boolean(user) && !user.deletedAt && user.isServiceAccount !== true && user.banned !== true;
-
+const { eligibleRecipient: usable, recipientCanViewTicket } = require("./notifications/deliveryAccess");
+const defaultEnabled = new Set(["conversationMessage", "mikrotikChange", "inventoryChange", "userReview"]);
 const inAppAllowed = (user, category, prefs) =>
-  Boolean(prefs?.notify?.personal?.[category]) &&
+  (prefs?.notify?.personal?.[category] ?? defaultEnabled.has(category)) &&
   user?.notify?.inApp?.[category] !== false;
 
 const quote = (text) => {
@@ -338,7 +337,7 @@ const buildWorksItems = ({
 
 // ---------------------------------------------------------------- база
 
-const USER_FIELDS = "firstName lastName notify isServiceAccount deletedAt banned";
+const USER_FIELDS = "firstName lastName notify isServiceAccount deletedAt banned banExpires isAdmin isEndUser company responsibleForCompanies roleId";
 
 const loadUsers = async (ids) => {
   const User = require("@/models/user");
@@ -380,100 +379,37 @@ const insert = async (items, dedupKey) => {
   return inserted.length;
 };
 
-/** Защёлка «уже уведомлён в приложении» на рассмотренных ответственных. */
-const latch = (ticket, consideredResponsibleIds) => {
-  const ids = new Set(consideredResponsibleIds);
-  for (const responsible of ticket.responsibles || []) {
-    if (!ids.has(idOf(responsible))) continue;
-    if (typeof responsible.set === "function") {
-      responsible.set("isNotified.inApp", true);
-    } else {
-      responsible.isNotified = { ...(responsible.isNotified || {}), inApp: true };
+async function insertVisible(items, users, liveTicket, event) {
+  const allowed = [];
+  for (const item of items) {
+    if (await recipientCanViewTicket(users.get(String(item.userId)), liveTicket)) {
+      allowed.push({ ...item, eventAt: event.at });
     }
   }
-};
+  return insert(allowed, event.id);
+}
 
-/**
- * Один вызов на заявку из крона — ПЕРЕД `switch` по lastAction: тогда работают
- * и события, у которых своей ветки в кроне нет («join responsibles»).
- * Защёлки ставятся на переданном документе; сохраняет его сама ветка крона.
- */
-const notifyTicketEvent = async ({ ticket, prefs, deadlineText }) => {
-  const lastAction = ticket?.notifications?.lastAction;
+const notifyTicketEvent = async ({ ticket, liveTicket, event, prefs, deadlineText }) => {
+  const lastAction = ticket.notifications.lastAction;
   const specs = TICKET_EVENTS[lastAction];
-  if (!specs) return 0;
-  const usersById = await loadUsers([
-    ticket.applicantId,
-    ticket.updatedBy,
-    ...(ticket.responsibles || []).map((r) => r._id),
-  ]);
-  const managers = specs.some((spec) => spec.audience.includes("managers"))
-    ? await loadManagers()
-    : [];
-  const { items, consideredResponsibleIds } = buildTicketItems({
-    lastAction,
-    ticket,
-    usersById,
-    managers,
-    prefs,
-    deadlineText,
-  });
-  latch(ticket, consideredResponsibleIds);
-  const count = await insert(items);
-  if (count) {
-    logger.log("notification", "In-app ticket notifications queued", {
-      ticketNum: ticket.num,
-      lastAction,
-      count,
-    });
-  }
-  return count;
+  if (!specs) return;
+  const usersById = await loadUsers([ticket.applicantId, ticket.updatedBy, ...(ticket.responsibles || [])]);
+  const managers = specs.some(spec => spec.audience.includes("managers")) ? await loadManagers() : [];
+  const { items } = buildTicketItems({ lastAction, ticket, usersById, managers, prefs, deadlineText });
+  const users = new Map([...usersById, ...managers.map(user => [String(user._id), user])]);
+  return insertVisible(items, users, liveTicket, event);
 };
 
-const notifyCommentEvent = async ({ comment, ticket, prefs }) => {
-  const usersById = await loadUsers([
-    ticket.applicantId,
-    comment.createdBy,
-    ...(ticket.responsibles || []).map((r) => r._id),
-  ]);
-  const { items } = buildCommentItems({ comment, ticket, usersById, prefs });
-  const count = await insert(items);
-  if (count) {
-    logger.log("notification", "In-app comment notifications queued", {
-      ticketNum: ticket.num,
-      count,
-    });
-  }
-  return count;
+const notifyCommentEvent = async ({ comment, ticket, liveTicket, prefs, event }) => {
+  const users = await loadUsers([ticket.applicantId, comment.createdBy, ...(ticket.responsibles || [])]);
+  const { items } = buildCommentItems({ comment, ticket, usersById: users, prefs });
+  return insertVisible(items, users, liveTicket, event);
 };
 
-const notifyWorksEvent = async ({
-  work,
-  tickets,
-  company,
-  applicantIds = [],
-  responsibleIds = [],
-  prefs,
-  dateText,
-}) => {
-  const usersById = await loadUsers([...applicantIds, ...responsibleIds]);
-  const { items } = buildWorksItems({
-    lastAction: work?.notifications?.lastAction,
-    work,
-    tickets,
-    company,
-    recipients: [...usersById.values()],
-    prefs,
-    dateText,
-  });
-  const count = await insert(items);
-  if (count) {
-    logger.log("notification", "In-app works notifications queued", {
-      workId: String(work?._id),
-      count,
-    });
-  }
-  return count;
+const notifyWorksEvent = async ({ work, ticket, user, prefs, dateText, event }) => {
+  const { items } = buildWorksItems({ lastAction: work.notifications.lastAction, work, tickets: [ticket],
+    company: ticket.company?.alias, recipients: [user], prefs, dateText });
+  return insert(items.map(item => ({ ...item, eventAt: event.at })), event.id);
 };
 
 /**

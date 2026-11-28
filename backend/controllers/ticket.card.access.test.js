@@ -37,6 +37,8 @@ const Preferences = require("@/models/preferences");
 const Subdivision = require("@/models/subdivision");
 const TicketLog = require("@/models/ticketLog");
 const TicketRead = require("@/models/ticketRead");
+const Work = require("@/models/work");
+const ServicePlan = require("@/models/finances/servicePlan");
 
 const controller = require("./ticket");
 
@@ -191,6 +193,7 @@ afterEach(() => {
   TicketLog.find = originals.logFind;
   TicketRead.findOne = originals.readFindOne;
   delete Ticket.findOne;
+  delete Ticket.find;
 });
 
 /** «База» с одной заявкой и её компанией (`null` — компании не нашлось). */
@@ -220,6 +223,55 @@ const authFor = ({ isEndUser = false, grants = [] } = {}) => ({
 const client = authFor({ isEndUser: true });
 const staff = authFor();
 const staffWithLogs = authFor({ grants: ["company.readLogs"] });
+
+test("the open list sends the tariff facet only to eligible staff", async (t) => {
+  const categoryId = "66aa00000000000000000008";
+  const prefs = {
+    modules: { finances: { isActive: true } },
+    productionCalendar: { isActive: false },
+  };
+  Ticket.find = () => query([{
+    _id: TICKET_ID,
+    company: { _id: COMPANY_ID },
+    categoryId: { _id: categoryId },
+    comments: [],
+    createdAt: new Date("2026-06-01T00:00:00Z"),
+  }]);
+  const company = companyDoc();
+  t.mock.method(Company, "find", () => query([company]));
+  t.mock.method(Subdivision, "find", () => query([]));
+  t.mock.method(TicketRead, "find", () => query([]));
+  t.mock.method(TicketLog, "aggregate", async () => []);
+  t.mock.method(Preferences, "findOne", async () => prefs);
+  t.mock.method(Work, "find", () => ({ distinct: async () => [] }));
+  const findTariffs = t.mock.method(ServicePlan, "find", () => query([{
+    _id: company.servicePlans[0]._id,
+    type: "hourly",
+    ticketCategories: [{ _id: categoryId }],
+  }]));
+
+  const list = async (auth) => {
+    let data;
+    await controller.getAllOpened({ auth }, {
+      status() { return this; },
+      json(payload) { data = payload; },
+    }, (error) => { throw error.originalError ?? error; });
+    return data;
+  };
+  const grants = ["servicePlan.read"];
+  for (const auth of [staff, authFor({ isEndUser: true, grants })]) {
+    const data = await list(auth);
+    assert.equal(Object.hasOwn(data, "canFilterAdditionalPayment"), false);
+    assert.equal(Object.hasOwn(data.tickets[0], "hasAdditionalPayment"), false);
+  }
+  assert.equal(findTariffs.mock.callCount(), 0);
+
+  const data = await list(authFor({ grants }));
+  assert.equal(data.canFilterAdditionalPayment, true);
+  assert.equal(data.tickets[0].hasAdditionalPayment, true);
+  assert.deepEqual(data.tickets[0].scheduledWorks, []);
+  assert.equal(findTariffs.mock.callCount(), 1);
+});
 
 /** Карточка глазами клиента сети: ответ после сериализации в JSON. */
 const openCard = async (auth) => {

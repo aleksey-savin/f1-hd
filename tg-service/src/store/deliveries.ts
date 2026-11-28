@@ -50,3 +50,15 @@ export const pruneDeliveries = (olderThanDays = 7): number => {
     .run(cutoff);
   return Number(result.changes);
 };
+
+export const cooldownUntil = (): number => {
+  const row = getDatabase().prepare("SELECT until_ms FROM outbox_cooldown WHERE singleton = 1").get();
+  return Number(row?.until_ms ?? 0);
+};
+
+export const recordCooldown = (until: number): void => {
+  getDatabase().prepare(`
+    INSERT INTO outbox_cooldown(singleton, until_ms) VALUES (1, ?)
+    ON CONFLICT(singleton) DO UPDATE SET until_ms = MAX(until_ms, excluded.until_ms)
+  `).run(until);
+};

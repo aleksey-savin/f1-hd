@@ -66,7 +66,7 @@ const createWaitingNotifier = ({ Conversation, Message, Ticket, User, Preference
     return [...new Map([...recipients, ...owners].map(recipient => [idOf(recipient.user), recipient])).values()];
   };
   const enqueue = async (conversation, message, stage, destination) => {
-    const { to, link, ticket } = destination;
+    const { to, link, ticket, recipientUserId } = destination;
     const showConversation = stage.name === "group" || destination.fullConversation;
     const name = showConversation ? (conversation.kind === "group" ? conversation.title : conversation.lastMessage?.authorName || conversation.title) : "";
     const context = [NETWORK_LABEL[conversation.network], name].filter(Boolean).join(" · ");
@@ -77,7 +77,7 @@ const createWaitingNotifier = ({ Conversation, Message, Ticket, User, Preference
       escapeHtml(previewOf(message)),
     ].filter(Boolean).join("\n");
     const doc = {
-      instrument: "telegram", to, title: "Клиент ждёт ответа", text,
+      instrument: "telegram", to, ...(recipientUserId ? { recipientUserId } : {}), title: "Клиент ждёт ответа", text,
       ...(ticket ? { ticketId: ticket._id } : {}),
       conversationWait: { conversationId: conversation._id, awaitingSince: conversation.awaitingSince },
       ...(baseUrl ? { replyMarkup: { inline_keyboard: [[{ text: ticket && link.startsWith("/tickets/") ? "Открыть заявку" : "Открыть диалог", url: `${baseUrl.replace(/\/$/, "")}${link}` }]] } } : {}),
@@ -120,7 +120,7 @@ const createWaitingNotifier = ({ Conversation, Message, Ticket, User, Preference
           if (!visibleMessage) continue;
           const ticket = recipient.tickets.find((item) => idOf(item) === idOf(visibleMessage.ticketId));
           destinations.push({
-            ticket, message: visibleMessage, fullConversation: recipient.fullConversation, link: recipient.link || `/tickets/${ticket.num}`,
+            recipientUserId: user._id, ticket, message: visibleMessage, fullConversation: recipient.fullConversation, link: recipient.link || `/tickets/${ticket.num}`,
             to: { chatId: user.telegramBot.chatId, responsible: [user.lastName, user.firstName].filter(Boolean).join(" ") },
           });
         }

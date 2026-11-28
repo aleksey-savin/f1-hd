@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 import { api } from "@/lib/api";
 import { createPollingTransport } from "@/lib/pulse/transport";
-import useNotificationsStore from "@/store/notifications";
+import useNotificationsStore, { beginNotificationRequest } from "@/store/notifications";
 import usePulseStore, { type PulseMessage } from "@/store/pulse";
 
 /**
@@ -32,13 +32,14 @@ const PulseLoop = () => {
         const ticketIds = Object.keys(watched);
         if (ticketIds.length) params.set("ticket", ticketIds.join(","));
 
+        const notificationRequest = beginNotificationRequest();
         const message = await api<PulseMessage>(`/api/pulse?${params}`, { signal: controller.signal });
         if (full) lastFullAt = Date.now();
         usePulseStore.getState().ingest(message);
         if (message.notifications) {
           await useNotificationsStore
             .getState()
-            .applySummary(message.notifications);
+            .applySummary(message.notifications, notificationRequest);
         }
       },
       delay: () => {

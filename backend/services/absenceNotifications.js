@@ -1,3 +1,5 @@
+const { eligibleRecipient } = require("./notifications/deliveryAccess");
+const { escapeHtml } = require("./telegramMessage");
 const Notification = require("@/models/notification");
 const Preferences = require("@/models/preferences");
 const logger = require("@/utils/logger");
@@ -26,7 +28,7 @@ const notifyAbsence = async ({ recipients, text, category, title }) => {
 
   const documents = [];
   for (const user of recipients || []) {
-    if (!user) {
+    if (!eligibleRecipient(user)) {
       continue;
     }
     const who = `${user.lastName || ""} ${user.firstName || ""}`.trim();
@@ -40,26 +42,28 @@ const notifyAbsence = async ({ recipients, text, category, title }) => {
       user.notify?.byTelegram?.[category] !== false
     ) {
       documents.push({
+        recipientUserId: user._id,
         instrument: "telegram",
         to: { chatId: user.telegramBot.chatId, applicant: who },
         title,
-        text,
+        text: escapeHtml(text),
       });
     }
 
     if (emailAllowed && user.email && user.notify?.byEmail?.[category] !== false) {
       documents.push({
+        recipientUserId: user._id,
         instrument: "email",
         to: { email: user.email, applicant: who },
         title: title || "Отсутствие",
-        text,
+        text: escapeHtml(text),
       });
     }
   }
 
   // Канал «в приложении» — независимо от почты и Telegram, гейт внутри
   await pushInApp({
-    recipients,
+    recipients: (recipients || []).filter(eligibleRecipient),
     category,
     kind: category,
     title:

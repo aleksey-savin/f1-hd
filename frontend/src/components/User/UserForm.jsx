@@ -50,7 +50,9 @@ import { DEFAULT_TIMEZONE, organizationDayKey } from "../../util/format-date";
 import {
   ACCOUNT_KINDS,
   NOTIFY_CHANNELS,
-  NOTIFY_EVENTS,
+  notifyEventsFor,
+  editableNotify,
+  notifyValue,
   WORK_TIME_MODES,
   kindOfUser,
   kindToFlags,
@@ -63,14 +65,6 @@ import { useCan } from "@/store/authed-user";
 // нужны права и категории, служебному — почти ничего. Тип аккаунта — один
 // сегмент вместо трёх независимых флагов модели (isEndUser/isServiceAccount/
 // isCloudTelephony); обратно в флаги собирается при сабмите.
-const emptyNotify = () =>
-  Object.fromEntries(
-    NOTIFY_CHANNELS.map((channel) => [
-      channel.key,
-      Object.fromEntries(NOTIFY_EVENTS.map((e) => [e.key, true])),
-    ]),
-  );
-
 /* ---------- график работы ---------- */
 // График сотрудника правится ЗДЕСЬ, а не отдельным редактором на карточке:
 // одно поле — одно место правки (docs/ux-ui-guide.md). Черновик собирается из
@@ -179,7 +173,7 @@ const UserForm = ({ onCreated, successTo } = {}) => {
   // controllers/user.js#assertMayChangeRoles). Без него выбора ролей в форме
   // нет: показывать то, что вернётся отказом, хуже, чем не показывать.
   const canManageUserAccess = Boolean(can({ user: ["manageAccess"] }));
-  const { timezone: orgTimezone } = useInitialPrefs();
+  const { timezone: orgTimezone, modules, personalNotifications } = useInitialPrefs();
 
   const fetcher = useFetcher();
   const { close } = useFormSheet();
@@ -228,14 +222,7 @@ const UserForm = ({ onCreated, successTo } = {}) => {
     roles: (user?.roles || []).map((role) => role.key || role),
     // Отсутствующий у человека канал («в приложении» у заведённых до него)
     // читается включённым — как на сервере
-    notify: user?.notify
-      ? Object.fromEntries(
-          NOTIFY_CHANNELS.map((channel) => [
-            channel.key,
-            { ...emptyNotify()[channel.key], ...user.notify[channel.key] },
-          ]),
-        )
-      : emptyNotify(),
+    notify: {},
     finances: {
       salary: user?.finances?.salary ?? "",
       overtimeHourlyRate: user?.finances?.overtimeHourlyRate ?? "",
@@ -324,6 +311,14 @@ const UserForm = ({ onCreated, successTo } = {}) => {
   const showCategories = Boolean(
     effectiveOf(form.roles, catalogue).sources["ticket.perform"],
   );
+  const notifyActions = effectiveOf(form.roles, catalogue).sources;
+  const notificationEvents = notifyEventsFor({
+    personal: personalNotifications, modules, isEndUser: !isStaff,
+    hasAction: (id) => {
+      const [resource, action] = id.split(".");
+      return catalogue.length ? !!notifyActions[id] : !!user?.statements?.[resource]?.includes(action);
+    },
+  });
   const showRights = !isService && (showRoles || showCategories);
   // Секции те же и в том же порядке, что на карточке пользователя: сборной
   // «Дополнительно» нет — у каждого блока своё имя, и ярлык секции карточки
@@ -335,7 +330,7 @@ const UserForm = ({ onCreated, successTo } = {}) => {
         ...(showSchedule ? ["schedule"] : []),
         ...(showFinances ? ["finances"] : []),
         ...(showRights ? ["rights"] : []),
-        ...(isService ? [] : ["notifications"]),
+        ...(!isService && notificationEvents.length ? ["notifications"] : []),
       ]
     : ["schedule"];
   const titles = {
@@ -589,7 +584,7 @@ const UserForm = ({ onCreated, successTo } = {}) => {
   }, [catalogue, kind, isEdit]);
 
   /* ---------- переключатели ---------- */
-  const toggleNotify = (channel, key) => {
+  const toggleNotify = (channel, key, checked) => {
     setNotifyDirty(true);
     setForm((prev) => ({
       ...prev,
@@ -597,7 +592,7 @@ const UserForm = ({ onCreated, successTo } = {}) => {
         ...prev.notify,
         [channel]: {
           ...prev.notify[channel],
-          [key]: !prev.notify[channel][key],
+          [key]: checked,
         },
       },
     }));
@@ -1263,7 +1258,7 @@ const UserForm = ({ onCreated, successTo } = {}) => {
             </tr>
           </thead>
           <tbody>
-            {NOTIFY_EVENTS.filter((event) => !event.staffOnly || isStaff).map(
+            {notificationEvents.map(
               (event) => (
                 <tr key={event.key} className="border-t border-border-soft">
                   <td className="p-3 font-medium">{event.label}</td>
@@ -1272,9 +1267,10 @@ const UserForm = ({ onCreated, successTo } = {}) => {
                       <div className="flex justify-center">
                         <SwitchField
                           id={`n-${channel}-${event.key}`}
-                          checked={!!form.notify[channel][event.key]}
-                          onCheckedChange={() =>
-                            toggleNotify(channel, event.key)
+                          checked={form.notify[channel]?.[event.key] ?? notifyValue(user?.notify, channel, event, !isEdit)}
+                          disabled={!editableNotify(event, channel)}
+                          onCheckedChange={(checked) =>
+                            toggleNotify(channel, event.key, checked)
                           }
                           label=""
                           className="py-0"

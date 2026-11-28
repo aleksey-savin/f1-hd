@@ -19,14 +19,56 @@
 // и prefs.notify.personal (см. middleware/notifications.js).
 export const NOTIFY_EVENTS = [
   { key: "newTicket", label: "Новая заявка" },
-  // Ответственным по заявке бывает только сотрудник: клиенту событие не
-  // показывается, а при заведении выключается (controllers/user.js#add)
-  { key: "respStateUpdate", label: "Статус ответственного", staffOnly: true },
+  { key: "respStateUpdate", label: "Изменение статуса ответственного", staffOnly: true },
   { key: "ticketStateUpdate", label: "Изменение статуса заявки" },
   { key: "ticketDeadlineUpdate", label: "Изменения срока выполнения" },
-  { key: "ticketNewComment", label: "Новые комментарии" },
+  { key: "ticketNewComment", label: "Новые комментарии к заявке" },
   { key: "scheduledWorks", label: "Запланированные работы" },
+  { key: "absenceRequest", label: "Запрос на отсутствие", staffOnly: true, rights: ["schedule.approve"], personalDefault: true },
+  { key: "absenceDecision", label: "Решение по отсутствию", staffOnly: true, personalDefault: true },
+  { key: "reportApproval", label: "Отчёт на согласование", module: "finances", personalDefault: true },
+  { key: "reportDecision", label: "Решение по отчёту", module: "finances", staffOnly: true, personalDefault: true },
+  {
+    key: "mikrotikChange", label: "Запросы ИИ-агентов по Mikrotik", module: "mikrotik", staffOnly: true,
+    alwaysInApp: true, globalDefault: true, personalDefault: true,
+    hint: "Telegram и почту можно выключить. Колокольчик и блок на главной работают всегда.",
+  },
+  {
+    key: "inventoryChange", label: "Предложения ИИ-агента по технике", module: "inventory", staffOnly: true,
+    alwaysInApp: true, globalDefault: true, personalDefault: true,
+    hint: "Запрос на утверждение всегда приходит в Telegram. Итоги в Telegram и почту можно выключить. Колокольчик работает всегда.",
+  },
+  {
+    key: "conversationMessage", label: "Диалоги и каналы связи", module: "messaging", staffOnly: true,
+    inAppOnly: true, globalDefault: true, anyRight: ["conversation.read", "conversation.readAll", "settings.manage"],
+  },
+  {
+    key: "userReview", label: "Проверка пользователей", staffOnly: true,
+    rights: ["userReview.read", "userReview.manage", "user.manage"],
+    inAppOnly: true, globalDefault: true,
+  },
 ];
+
+export const globalNotifyEnabled = (personal, event) =>
+  personal?.[event.key] ?? Boolean(event.globalDefault);
+
+export const notifyEventsFor = ({ personal, modules, isEndUser, hasAction }) =>
+  NOTIFY_EVENTS.filter((event) =>
+    globalNotifyEnabled(personal, event) &&
+    (!event.module || modules?.[event.module]?.isActive) &&
+    (!event.staffOnly || !isEndUser) &&
+    (!event.rights || event.rights.every(hasAction)) &&
+    (!event.anyRight || event.anyRight.some(hasAction))
+  );
+
+export function notifyValue(notify, channel, event, newUser = false) {
+  if (event.inAppOnly && channel !== "inApp") return false;
+  if (event.alwaysInApp && channel === "inApp") return true;
+  return notify?.[channel]?.[event.key] ?? (newUser || channel === "inApp" || Boolean(event.personalDefault));
+}
+
+export const editableNotify = (event, channel) =>
+  !(event.inAppOnly && channel !== "inApp") && !(event.alwaysInApp && channel === "inApp");
 
 // Каналы личных уведомлений — порядок колонок матрицы «событие × канал» в
 // «Моём аккаунте», форме и карточке. Ключ — поле в user.notify; «в

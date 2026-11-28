@@ -39,6 +39,7 @@ const {
   notifyWithdrawn,
 } = require("@/services/reportApprovalNotifications");
 const { resolveTimezone } = require("@/utils/datetime");
+const { activeRecipientFilter } = require("./accountDenial");
 const { permissionFilter } = require("@/services/permissions");
 
 /**
@@ -438,8 +439,8 @@ const managersOfParts = async (parts) => {
   if (managerIds.length === 0) {
     return [];
   }
-  return User.find({ _id: { $in: managerIds }, deletedAt: null, banned: { $ne: true } })
-    .select("firstName lastName email telegramBot notify")
+  return User.find({ _id: { $in: managerIds }, ...activeRecipientFilter() })
+    .select("firstName lastName email telegramBot notify company.isActive isServiceAccount banned banExpires deletedAt")
     .lean();
 };
 
@@ -458,8 +459,8 @@ const pendingApprovers = async (report) => {
   if (!finalId) {
     return [];
   }
-  return User.find({ _id: finalId, deletedAt: null, banned: { $ne: true } })
-    .select("firstName lastName email telegramBot notify")
+  return User.find({ _id: finalId, ...activeRecipientFilter() })
+    .select("firstName lastName email telegramBot notify company.isActive isServiceAccount banned banExpires deletedAt")
     .lean();
 };
 
@@ -479,7 +480,7 @@ const assertApprovalRoute = async (report, attachment) => {
   if (!finalId) {
     problems.push("не назначен согласующий со стороны клиента");
   } else {
-    const approver = await User.findOne({ _id: finalId, deletedAt: null, banned: { $ne: true } })
+    const approver = await User.findOne({ _id: finalId, ...activeRecipientFilter() })
       .select("_id")
       .lean();
     if (!approver) {
@@ -505,7 +506,7 @@ const assertApprovalRoute = async (report, attachment) => {
       const managerIds = nodes.map((node) => node.manager).filter(Boolean);
       const active = await User.find({
         _id: { $in: managerIds },
-        deletedAt: null, banned: { $ne: true },
+        ...activeRecipientFilter(),
       })
         .select("_id")
         .lean();
@@ -544,17 +545,14 @@ const assertApprovalRoute = async (report, attachment) => {
  */
 const contractorRecipients = async (report) =>
   User.find({
-    // `banned` здесь остаётся, хотя permissionFilter отсекает отключённых сам:
-    // ветка автора (`_id`) добавлена в обход фильтра, и без внешнего условия
-    // уведомление ушло бы уволенному
-    deletedAt: null, banned: { $ne: true },
+    $and: [activeRecipientFilter()],
     isEndUser: { $ne: true },
     $or: [
       { _id: report.createdBy },
-      ...(await permissionFilter("report.employees")).$or,
+      ...(await permissionFilter("report.employees", { includeExpiredBans: true })).$or,
     ],
   })
-    .select("firstName lastName email telegramBot notify")
+    .select("firstName lastName email telegramBot notify company.isActive isServiceAccount banned banExpires deletedAt")
     .lean();
 
 /** Проставляет работам стадию биллинга и подпись стороны. */
