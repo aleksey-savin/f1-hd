@@ -24,6 +24,9 @@ Changes relevant to people upgrading and maintaining an installation. Newest ver
 
 ### Fixed
 
+- Tickets without a category can be opened after work is recorded, and the work
+  preview no longer fails. Tariffs and exemptions from categories on other
+  linked tickets still apply.
 - MikroTik approvals, WireGuard QR codes and device history stay with the selected record during portal navigation. MCP request lists apply device visibility before the result limit.
 - MikroTik change execution rechecks add uniqueness. Scheduled exports respect transit maintenance and concurrent schedule edits. Firmware-ticket creation recovers after backend interruptions. The network report detects nested subnets and distinguishes devices with identical names.
 - MikroTik export downloads consume email codes atomically and enforce the attempt limit across concurrent requests. Record deletion cleans up private export files and codes. Expired WireGuard secrets are erased while monitoring is disabled.

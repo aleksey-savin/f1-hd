@@ -204,16 +204,18 @@ const findPlan = async (company, categoryIds) => {
   );
 };
 
+const indexTicketCategories = (tickets) => new Map(
+  tickets.flatMap(({ _id, categoryId }) =>
+    categoryId == null ? [] : [[String(_id), String(categoryId)]],
+  ),
+);
+
 /**
  * Компания, услуга, график и пояс — один раз на набор заявок. Возвращает null,
  * если тарифицировать нечем: у компании нет подходящей услуги.
  */
-const loadContext = async (tickets, works) => {
-  const categoryIds = new Set(
-    tickets.map((ticket) => String(ticket.categoryId)).filter(Boolean),
-  );
-
-  const company = await Company.findById(tickets[0].company?._id)
+const loadContext = async (companyId, categoryIds, works) => {
+  const company = await Company.findById(companyId)
     .select("workSchedule timezone servicePlans")
     .lean();
   if (!company) {
@@ -331,13 +333,15 @@ const previewWork = async ({
   // Признак «всегда в графике» — по ВСЕМ заявкам работы, а не по первой:
   // массовое добавление вешает одну работу на несколько заявок, и категории у
   // них разные (то же правило в workOvertime.isExcludedFromOvertime)
-  const categoryIds = new Set(
-    tickets.map((ticket) => String(ticket.categoryId)).filter(Boolean),
-  );
+  const categoryIds = new Set(indexTicketCategories(tickets).values());
+  if (!categoryIds.size) return empty;
+
   const exempt = await loadAlwaysWithinPlan(categoryIds);
   const exemptCategory = [...exempt.values()][0] || null;
 
-  const context = await loadContext(tickets, [{ startedAt, finishedAt }]);
+  const context = await loadContext(tickets[0].company?._id, categoryIds, [
+    { startedAt, finishedAt },
+  ]);
   if (!context) {
     return { ...empty, alwaysWithinPlan: Boolean(exemptCategory) };
   }
@@ -401,12 +405,12 @@ const annotateWorks = async ({ works, canSeeMoney = false }) => {
     return {};
   }
 
-  const categoryByTicket = new Map(
-    tickets.map((ticket) => [String(ticket._id), String(ticket.categoryId)]),
-  );
-  const exempt = await loadAlwaysWithinPlan(new Set(categoryByTicket.values()));
+  const categoryByTicket = indexTicketCategories(tickets);
+  const categoryIds = new Set(categoryByTicket.values());
+  if (!categoryIds.size) return {};
 
-  const context = await loadContext(tickets, finished);
+  const exempt = await loadAlwaysWithinPlan(categoryIds);
+  const context = await loadContext(tickets[0].company?._id, categoryIds, finished);
   if (!context) {
     return {};
   }
